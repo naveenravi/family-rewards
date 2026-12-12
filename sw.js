@@ -1,5 +1,5 @@
 /* Offline support: cache the app files and serve them without a network. Bump CACHE when files change. */
-const CACHE = 'family-rewards-v1.0.0';
+const CACHE = 'family-rewards-v1.0.1';
 const ASSETS = [
   './',
   './index.html',
@@ -24,18 +24,35 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Pages and code: try the network first so updates arrive straight away, and fall back to the
+// cached copy when offline or slow. Icons: cache first.
+function networkFirst(req, cacheKey) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const fromCache = () => caches.match(cacheKey || req, { ignoreSearch: true });
+    const timer = setTimeout(() => { fromCache().then((hit) => { if (hit && !settled) { settled = true; resolve(hit); } }); }, 3000);
+    fetch(req).then((res) => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(cacheKey || req, copy)); }
+      clearTimeout(timer);
+      if (!settled) { settled = true; resolve(res); }
+    }).catch(() => {
+      clearTimeout(timer);
+      fromCache().then((hit) => { if (!settled) { settled = true; resolve(hit || Response.error()); } });
+    });
+  });
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   if (req.mode === 'navigate') {
-    // Pages: the cached app shell, so the app opens offline.
-    event.respondWith(caches.match('./index.html').then((hit) => hit || fetch(req)));
+    event.respondWith(networkFirst(req, './index.html'));
     return;
   }
-  event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).then((res) => {
-      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
-      return res;
-    }))
-  );
+  if (url.pathname.includes('/icons/')) {
+    event.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req)));
+    return;
+  }
+  event.respondWith(networkFirst(req));
 });

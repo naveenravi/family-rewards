@@ -5,7 +5,7 @@
   'use strict';
 
   // ---------- constants ----------
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.0.1';
   const STORE_KEY = 'familyRewards.v1';
   const LOCK_KEY = 'familyRewards.pinLock';
   const APP_ID = 'family-rewards';
@@ -229,7 +229,7 @@
 
   function render() {
     const app = $('#app');
-    document.body.className = `screen-${view.screen}`;
+    document.body.className = `screen-${view.screen}` + ($('#modal-root').children.length ? ' modal-open' : '');
     if (!state.pin) {
       app.innerHTML = renderWelcome();
     } else if (view.screen === 'parent' && parentUnlocked) {
@@ -238,7 +238,7 @@
       app.innerHTML = renderKid(kidById(view.kidId));
     } else {
       view.screen = 'home';
-      document.body.className = 'screen-home';
+      document.body.className = 'screen-home' + ($('#modal-root').children.length ? ' modal-open' : '');
       app.innerHTML = renderHome();
     }
   }
@@ -564,10 +564,35 @@
     wrap.className = 'modal-backdrop';
     wrap.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>`;
     $('#modal-root').appendChild(wrap);
+    document.body.classList.add('modal-open');
     if (dismissable) wrap.addEventListener('click', (e) => { if (e.target === wrap) wrap.remove(); });
     return wrap;
   }
   const closeAllModals = () => { $('#modal-root').innerHTML = ''; };
+  // Unlock page scrolling once the last modal is gone, however it was closed.
+  new MutationObserver(() => {
+    document.body.classList.toggle('modal-open', !!$('#modal-root').children.length);
+  }).observe(document.getElementById('modal-root'), { childList: true });
+  // Size modals to the part of the screen above the on-screen keyboard (iPad Safari doesn't do this itself).
+  function fitViewport() {
+    const vv = window.visualViewport;
+    const h = vv ? vv.height : window.innerHeight;
+    const top = vv ? vv.offsetTop : 0;
+    document.documentElement.style.setProperty('--vvh', h + 'px');
+    document.documentElement.style.setProperty('--vvt', top + 'px');
+    // When the keyboard opens, keep the box being typed in visible.
+    const el = document.activeElement;
+    if (el && el.closest && el.closest('.modal') && el.matches('input[type=text], input[type=number]')) {
+      clearTimeout(fitViewport.t);
+      fitViewport.t = setTimeout(() => el.scrollIntoView({ block: 'center' }), 50);
+    }
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', fitViewport);
+    window.visualViewport.addEventListener('scroll', fitViewport);
+  }
+  window.addEventListener('resize', fitViewport);
+  fitViewport();
 
   function confirmDialog({ icon = '❓', title, text = '', yes = 'Yes', no = 'Cancel', danger = false, pictures = false }) {
     return new Promise((resolve) => {
@@ -796,9 +821,13 @@
   // ---------- forms ----------
   function iconPicker(name, icons, current) {
     const inList = icons.includes(current);
-    return `<div class="icon-grid">${icons.map((ic) => `
-      <label class="icon-opt"><input type="radio" name="${name}" value="${esc(ic)}" ${ic === current ? 'checked' : ''}><span>${esc(ic)}</span></label>`).join('')}</div>
-      <label class="field"><span>Or type any emoji</span><input type="text" name="${name}Custom" maxlength="8" value="${!inList && current ? esc(current) : ''}" autocomplete="off"></label>`;
+    return `<div class="icon-preview" data-preview="${name}" aria-live="polite">${esc(current || '⭐')}</div>
+      <div class="icon-grid">${icons.map((ic) => `
+      <label class="icon-opt"><input type="radio" name="${name}" value="${esc(ic)}" ${inList && ic === current ? 'checked' : ''}><span>${esc(ic)}</span></label>`).join('')}</div>
+      <label class="field"><span>Or type your own emoji</span>
+        <input type="text" name="${name}Custom" data-custom-for="${name}" maxlength="40" value="${!inList && current ? esc(current) : ''}"
+          autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="Tap here, then 😀 or 🌐 on the keyboard">
+        <small class="muted">Only the first emoji is used. Tapping a picture above clears this box.</small></label>`;
   }
   function kidChecks(item) {
     if (!state.kids.length) return '';
@@ -839,11 +868,42 @@
       if (res === true) wrap.remove();
       else if (typeof res === 'string') $('.form-msg', wrap).textContent = res;
     });
-    const first = $('input[type=text]', form);
-    if (first && !first.value) setTimeout(() => first.focus(), 50);
+    // The picture grid and the "type your own" box work as one choice: whichever was touched last wins.
+    const updatePreview = (name) => {
+      const box = $(`[data-preview="${name}"]`, form);
+      if (!box) return;
+      const fd = new FormData(form);
+      box.textContent = pickIcon(fd, name) || '⭐';
+    };
+    form.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t.type === 'radio' && $(`[data-custom-for="${t.name}"]`, form)) {
+        $(`[data-custom-for="${t.name}"]`, form).value = '';
+        updatePreview(t.name);
+      }
+    });
+    form.addEventListener('input', (e) => {
+      const name = e.target.dataset && e.target.dataset.customFor;
+      if (!name) return;
+      if (firstGrapheme(e.target.value)) form.querySelectorAll(`input[type=radio][name="${name}"]`).forEach((r) => { r.checked = false; });
+      updatePreview(name);
+    });
+    form.addEventListener('focusin', (e) => {
+      if (e.target.matches('input[type=text], input[type=number]')) setTimeout(() => e.target.scrollIntoView({ block: 'center' }), 350);
+    });
     return wrap;
   }
-  const pickIcon = (fd, name) => (String(fd.get(name + 'Custom') || '').trim() || String(fd.get(name) || '')).slice(0, 8);
+  /** First visible character (grapheme), so emoji made of several code points stay whole. */
+  function firstGrapheme(str) {
+    const s = String(str || '').trim();
+    if (!s) return '';
+    if (window.Intl && Intl.Segmenter) {
+      const it = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(s)[Symbol.iterator]().next();
+      if (!it.done) return it.value.segment.slice(0, 16);
+    }
+    return Array.from(s).slice(0, 1).join('');
+  }
+  const pickIcon = (fd, name) => firstGrapheme(fd.get(name + 'Custom')) || String(fd.get(name) || '').slice(0, 16);
   const pickKids = (fd) => {
     const ids = fd.getAll('kids').map(String);
     return ids.length === state.kids.length ? [] : ids;
@@ -876,7 +936,7 @@
       return true;
     };
     formSheet(kid ? 'Edit child' : 'Add a child', `
-      <label class="field"><span>Name or nickname</span><input type="text" name="name" maxlength="20" value="${kid ? esc(kid.name) : ''}" autocomplete="off" required></label>
+      <label class="field"><span>Name or nickname</span><input type="text" name="name" maxlength="20" value="${kid ? esc(kid.name) : ''}" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" required></label>
       <fieldset class="field"><legend>Picture</legend>${iconPicker('avatar', AVATARS, avatar)}</fieldset>
       <fieldset class="field"><legend>Colour</legend><div class="color-grid">${COLORS.map((c) => `
         <label class="color-opt"><input type="radio" name="color" value="${c}" ${c === color ? 'checked' : ''}><span style="background:${c}"></span></label>`).join('')}</div></fieldset>
@@ -1192,7 +1252,7 @@
     if (e.target && e.target.id === 'import-file') importFile(e.target.files && e.target.files[0]);
   });
 
-  ['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, bumpIdle, { passive: true }));
+  ['pointerdown', 'keydown', 'input'].forEach((t) => document.addEventListener(t, bumpIdle, { passive: true }));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && parentUnlocked) lockParent();
   });
@@ -1204,6 +1264,14 @@
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.addEventListener('load', () => {
+      const hadController = !!navigator.serviceWorker.controller;
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        // A new version was installed: reload once so it's used, unless someone is mid-edit.
+        if (!hadController || reloaded || $('#modal-root').children.length || parentUnlocked) return;
+        reloaded = true;
+        location.reload();
+      });
       navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Service worker not registered', err));
     });
   }

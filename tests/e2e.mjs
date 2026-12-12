@@ -175,6 +175,43 @@ await page.click('[data-action="home"]');
 await page.click('[data-action="openParent"]');
 await pin('1234');
 check('restored PIN works', await page.waitForSelector('.parent-view', { timeout: 5000 }).then(() => true).catch(() => false));
+// Editing: custom emoji, switching back to the grid, multi-part emoji
+await page.click('[data-tab="kids"]');
+await page.locator('[data-action="editKid"][data-id]').first().click();
+await page.fill('input[name="avatarCustom"]', '🦩');
+check('custom emoji shows in preview', (await page.locator('[data-preview="avatar"]').innerText()) === '🦩');
+check('custom emoji unticks grid', (await page.locator('input[name="avatar"]:checked').count()) === 0);
+check('modal locks page scroll', await page.evaluate(() => document.body.classList.contains('modal-open')));
+await page.click('form.sheet button[type=submit]');
+check('custom emoji saved on child', (await page.locator('.pbody .row').first().innerText()).includes('🦩'));
+check('modal-open cleared after save', !(await page.evaluate(() => document.body.classList.contains('modal-open'))));
+await page.locator('[data-action="editKid"][data-id]').first().click();
+check('custom emoji shown when editing again', (await page.inputValue('input[name="avatarCustom"]')) === '🦩');
+await page.locator('.icon-opt', { hasText: '🐼' }).click();
+check('tapping grid clears custom box', (await page.inputValue('input[name="avatarCustom"]')) === '');
+check('preview follows grid', (await page.locator('[data-preview="avatar"]').innerText()) === '🐼');
+await page.fill('input[name="name"]', 'Kid A2');
+await page.click('form.sheet button[type=submit]');
+const row1 = await page.locator('.pbody .row').first().innerText();
+check('grid pick and name edit saved', row1.includes('🐼') && row1.includes('Kid A2'), row1);
+await page.locator('[data-action="editKid"][data-id]').first().click();
+await page.fill('input[name="avatarCustom"]', '👨‍👩‍👧 extra');
+await page.click('form.sheet button[type=submit]');
+const stateAv = await page.evaluate(() => JSON.parse(localStorage.getItem('familyRewards.v1')).kids[0].avatar);
+check('multi-part emoji kept whole, extra text dropped', stateAv === '👨‍👩‍👧', stateAv);
+await page.click('[data-tab="tasks"]');
+await page.locator('[data-action="editTask"][data-id]').first().click();
+await page.fill('input[name="iconCustom"]', '🦷');
+await page.click('form.sheet button[type=submit]');
+check('custom emoji saved on chore', (await page.locator('.pbody .row').first().innerText()).includes('🦷'));
+await page.click('[data-tab="kids"]');
+await page.locator('[data-action="editKid"][data-id]').first().click();
+await page.locator('.color-opt').nth(5).click();
+await page.locator('.icon-opt', { hasText: '🐼' }).click();
+await page.click('form.sheet button[type=submit]');
+check('colour change saved', (await page.evaluate(() => JSON.parse(localStorage.getItem('familyRewards.v1')).kids[0].color)) === '#339af0');
+await page.screenshot({ path: `${SHOTS}/16-kids-after-edit.png` });
+
 await page.click('[data-action="lockParent"]');
 
 // Picture mode kid hides words
