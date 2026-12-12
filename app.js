@@ -1,0 +1,1213 @@
+/* Family Rewards: a kids' chores and rewards app.
+ * Everything is stored on this device in localStorage. No accounts, no network calls.
+ */
+(() => {
+  'use strict';
+
+  // ---------- constants ----------
+  const APP_VERSION = '1.0.0';
+  const STORE_KEY = 'familyRewards.v1';
+  const LOCK_KEY = 'familyRewards.pinLock';
+  const APP_ID = 'family-rewards';
+  const BACKUP_FORMAT = 1;
+  const PIN_ITERATIONS = 150000;
+  const PARENT_IDLE_MS = 3 * 60 * 1000;
+  const BACKUP_REMIND_DAYS = 7;
+  const DAY_MS = 86400000;
+  const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+
+  const AVATARS = ['🦁', '🐯', '🐼', '🐨', '🦊', '🐸', '🐵', '🦄', '🐶', '🐱', '🐰', '🐻', '🐧', '🦖', '🐙', '🦋', '🐝', '🐢', '🐬', '🚀'];
+  const COLORS = ['#ff6b6b', '#ff922b', '#fcc419', '#51cf66', '#20c997', '#339af0', '#5c7cfa', '#cc5de8', '#f06595'];
+  const TASK_ICONS = ['🛏️', '🪥', '🧸', '🧺', '🍽️', '🧹', '🗑️', '👕', '👟', '🎒', '📚', '✏️', '🎹', '🚿', '🛁', '🥦', '🍎', '🥛', '💧', '🐕', '🪴', '🧼', '😴', '🌅', '🤝', '💛', '👂', '🙏', '🧩', '🚗', '🧽', '😊'];
+  const REWARD_ICONS = ['⭐', '🍦', '🍪', '🧁', '🍭', '📖', '📺', '🎮', '🛝', '🏊', '🎨', '🧸', '🎁', '🎈', '🍕', '🎬', '🚲', '⚽', '🌳', '🦖', '🎪', '⏰', '🌙', '🏆'];
+
+  const STARTER = {
+    chore: [['Make your bed', '🛏️', 2], ['Brush your teeth', '🪥', 1], ['Tidy your toys', '🧸', 2], ['Clothes in the basket', '🧺', 1], ['Help set the table', '🍽️', 2], ['Read a book', '📚', 3]],
+    behaviour: [['Kind to others', '🤝', 2], ['Good listening', '👂', 1], ['Tried a new food', '🥦', 2], ['Said please and thank you', '🙏', 1]],
+    reward: [['Sticker', '⭐', 5], ['Extra bedtime story', '📖', 10], ['15 minutes of screen time', '📺', 15], ['Trip to the park', '🛝', 20], ['Ice cream', '🍦', 25], ['Small toy', '🎁', 50]]
+  };
+
+  // ---------- small helpers ----------
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const pad = (n) => String(n).padStart(2, '0');
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const clampInt = (v, min, max) => Math.min(max, Math.max(min, Math.round(Number(v) || 0)));
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const isStr = (v, max = 200) => typeof v === 'string' && v.length <= max;
+  const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+  const reducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function dayKey(ts) {
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+  function weekStart(ts) {
+    const d = new Date(ts);
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // weeks start on Monday
+    return d.getTime();
+  }
+  function addDays(ts, n) {
+    const d = new Date(ts);
+    d.setDate(d.getDate() + n);
+    return d.getTime();
+  }
+  const fmtDate = (ts, opts) => new Date(ts).toLocaleDateString(undefined, opts || { day: 'numeric', month: 'short', year: 'numeric' });
+  const fmtTime = (ts) => new Date(ts).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+  function bytesToB64(bytes) {
+    let s = '';
+    bytes.forEach((b) => { s += String.fromCharCode(b); });
+    return btoa(s);
+  }
+  function b64ToBytes(b64) {
+    const s = atob(b64);
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  }
+
+  // ---------- state ----------
+  function defaultState() {
+    return { version: 1, pin: null, kids: [], tasks: [], rewards: [], ledger: [], claims: [], settings: { lastBackupAt: null, createdAt: Date.now() } };
+  }
+
+  /** Checks and cleans a state object (from storage or a backup). Returns null if it isn't usable. */
+  function normalizeState(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    for (const key of ['kids', 'tasks', 'rewards', 'ledger', 'claims']) {
+      if (raw[key] !== undefined && !Array.isArray(raw[key])) return null;
+    }
+    const s = defaultState();
+    const pin = raw.pin;
+    if (pin !== null && pin !== undefined) {
+      if (!pin || !isStr(pin.salt, 100) || !isStr(pin.hash, 100) || !isNum(pin.iterations) || pin.iterations < 1000) return null;
+      s.pin = { algo: 'PBKDF2-SHA256', iterations: pin.iterations, salt: pin.salt, hash: pin.hash };
+    }
+    const okKidIds = (ids) => Array.isArray(ids) ? ids.filter((x) => isStr(x, 40)) : [];
+    s.kids = (raw.kids || []).filter((k) => k && isStr(k.id, 40) && isStr(k.name, 40)).map((k) => ({
+      id: k.id, name: k.name, avatar: isStr(k.avatar, 16) && k.avatar ? k.avatar : '⭐',
+      color: isStr(k.color, 20) && /^#[0-9a-f]{3,8}$/i.test(k.color) ? k.color : COLORS[0],
+      pictureMode: !!k.pictureMode
+    }));
+    s.tasks = (raw.tasks || []).filter((t) => t && isStr(t.id, 40) && isStr(t.title, 80) && isNum(t.points)).map((t) => ({
+      id: t.id, kind: t.kind === 'behaviour' ? 'behaviour' : 'chore', title: t.title,
+      icon: isStr(t.icon, 16) && t.icon ? t.icon : '⭐', points: clampInt(t.points, 1, 1000), kidIds: okKidIds(t.kidIds)
+    }));
+    s.rewards = (raw.rewards || []).filter((r) => r && isStr(r.id, 40) && isStr(r.title, 80) && isNum(r.cost)).map((r) => ({
+      id: r.id, title: r.title, icon: isStr(r.icon, 16) && r.icon ? r.icon : '🎁', cost: clampInt(r.cost, 1, 100000), kidIds: okKidIds(r.kidIds)
+    }));
+    const types = ['earn', 'adjust', 'redeem'];
+    s.ledger = (raw.ledger || []).filter((e) => e && isStr(e.id, 40) && isStr(e.kidId, 40) && types.includes(e.type) && isNum(e.points) && isNum(e.ts)).map((e) => ({
+      id: e.id, kidId: e.kidId, type: e.type, points: Math.round(e.points), ts: e.ts,
+      doneAt: isNum(e.doneAt) ? e.doneAt : e.ts, label: isStr(e.label, 120) ? e.label : '', icon: isStr(e.icon, 16) ? e.icon : '',
+      refId: isStr(e.refId, 40) ? e.refId : null
+    }));
+    s.claims = (raw.claims || []).filter((c) => c && isStr(c.id, 40) && isStr(c.kidId, 40) && isStr(c.taskId, 40) && isNum(c.ts)).map((c) => ({ id: c.id, kidId: c.kidId, taskId: c.taskId, ts: c.ts }));
+    const st = raw.settings || {};
+    s.settings.lastBackupAt = isNum(st.lastBackupAt) ? st.lastBackupAt : null;
+    s.settings.createdAt = isNum(st.createdAt) ? st.createdAt : Date.now();
+    return s;
+  }
+
+  function loadState() {
+    let raw = null;
+    try {
+      raw = localStorage.getItem(STORE_KEY);
+      if (!raw) return defaultState();
+      const s = normalizeState(JSON.parse(raw));
+      if (s) return s;
+    } catch (e) {
+      console.error('Could not read saved data', e);
+    }
+    // Keep the unreadable data aside rather than overwriting it.
+    try { if (raw) localStorage.setItem(STORE_KEY + '.unreadable', raw); } catch (e) { /* ignore */ }
+    return defaultState();
+  }
+
+  let state = loadState();
+
+  function save() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+    } catch (e) {
+      console.error(e);
+      toast('Couldn’t save. The device storage may be full.', 'warn');
+    }
+  }
+
+  // ---------- PIN (PBKDF2-SHA256 with a random salt, via Web Crypto) ----------
+  async function hashPin(pin, saltB64, iterations) {
+    if (!window.crypto || !crypto.subtle) throw new Error('Secure storage needs the app to be opened over https.');
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: b64ToBytes(saltB64), iterations, hash: 'SHA-256' }, key, 256);
+    return bytesToB64(new Uint8Array(bits));
+  }
+  async function makePinRecord(pin) {
+    const salt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+    return { algo: 'PBKDF2-SHA256', iterations: PIN_ITERATIONS, salt, hash: await hashPin(pin, salt, PIN_ITERATIONS) };
+  }
+  async function checkPin(pin) {
+    if (!state.pin) return false;
+    const h = await hashPin(pin, state.pin.salt, state.pin.iterations);
+    let diff = h.length ^ state.pin.hash.length;
+    for (let i = 0; i < Math.min(h.length, state.pin.hash.length); i++) diff |= h.charCodeAt(i) ^ state.pin.hash.charCodeAt(i);
+    return diff === 0;
+  }
+  function getLock() {
+    try { return JSON.parse(localStorage.getItem(LOCK_KEY)) || { fails: 0, until: 0 }; } catch (e) { return { fails: 0, until: 0 }; }
+  }
+  function setLock(l) { try { localStorage.setItem(LOCK_KEY, JSON.stringify(l)); } catch (e) { /* ignore */ } }
+  function lockMessage(until) { return `Too many tries. Wait ${Math.ceil((until - Date.now()) / 1000)} seconds.`; }
+
+  // ---------- derived data ----------
+  const kidById = (id) => state.kids.find((k) => k.id === id);
+  const taskById = (id) => state.tasks.find((t) => t.id === id);
+  const rewardById = (id) => state.rewards.find((r) => r.id === id);
+  const forKid = (item, kid) => !item.kidIds.length || item.kidIds.includes(kid.id);
+  const balance = (kidId) => state.ledger.reduce((sum, e) => (e.kidId === kidId ? sum + e.points : sum), 0);
+  const pendingFor = (kidId) => state.claims.filter((c) => c.kidId === kidId);
+
+  function streak(kidId) {
+    const days = new Set(state.ledger.filter((e) => e.kidId === kidId && e.type === 'earn').map((e) => dayKey(e.doneAt)));
+    const d = new Date();
+    d.setHours(12, 0, 0, 0);
+    if (!days.has(dayKey(d))) d.setDate(d.getDate() - 1); // today still counts until it ends
+    let n = 0;
+    while (days.has(dayKey(d))) { n++; d.setDate(d.getDate() - 1); }
+    return n;
+  }
+  function earnedBetween(kidId, from, to) {
+    return state.ledger.filter((e) => e.kidId === kidId && e.type === 'earn' && e.doneAt >= from && e.doneAt < to).reduce((s, e) => s + e.points, 0);
+  }
+  function nextReward(kid) {
+    const bal = balance(kid.id);
+    const list = state.rewards.filter((r) => forKid(r, kid)).sort((a, b) => a.cost - b.cost);
+    if (!list.length) return null;
+    const next = list.find((r) => r.cost > bal);
+    return next ? { reward: next, have: bal, all: false } : { reward: list[list.length - 1], have: bal, all: true };
+  }
+  function daysSinceBackup() {
+    const t = state.settings.lastBackupAt;
+    return t ? Math.floor((Date.now() - t) / DAY_MS) : null;
+  }
+  function lastBackupText() {
+    const d = daysSinceBackup();
+    if (d === null) return 'Last backup: never';
+    if (d === 0) return 'Last backup: today';
+    return `Last backup: ${d} day${d === 1 ? '' : 's'} ago`;
+  }
+  function backupOverdue() {
+    const hasData = state.kids.length > 0 || state.ledger.length > 0;
+    const d = daysSinceBackup();
+    return hasData && (d === null || d > BACKUP_REMIND_DAYS);
+  }
+
+  // ---------- view state ----------
+  const view = { screen: 'home', kidId: null, kidPanel: 'tasks', parentTab: 'approvals', week: weekStart(Date.now()), adjustKid: null };
+  let parentUnlocked = false;
+  let idleTimer = null;
+
+  // ---------- rendering ----------
+  function starsHtml(n) {
+    if (n >= 1 && n <= 5) return `<span class="stars" aria-label="${n} stars">${'⭐'.repeat(n)}</span>`;
+    return `<span class="stars" aria-label="${n} stars">⭐<b>${n}</b></span>`;
+  }
+
+  function progressHtml(kid) {
+    const nr = nextReward(kid);
+    if (!nr) return '';
+    const pct = nr.all ? 100 : Math.max(0, Math.min(100, Math.round((nr.have / nr.reward.cost) * 100)));
+    const need = Math.max(0, nr.reward.cost - nr.have);
+    return `
+      <section class="goal ${nr.all ? 'goal-full' : ''}" aria-label="Progress to next reward">
+        <div class="goal-bar"><div class="goal-fill" style="width:${pct}%"></div><span class="goal-text">⭐ ${nr.have} / ${nr.reward.cost}</span></div>
+        <div class="goal-reward"><span class="goal-icon">${esc(nr.reward.icon)}</span>
+          <span class="lbl">${nr.all ? 'You can pick a reward!' : `${need} more for ${esc(nr.reward.title)}`}</span></div>
+      </section>`;
+  }
+
+  function render() {
+    const app = $('#app');
+    document.body.className = `screen-${view.screen}`;
+    if (!state.pin) {
+      app.innerHTML = renderWelcome();
+    } else if (view.screen === 'parent' && parentUnlocked) {
+      app.innerHTML = renderParent();
+    } else if (view.screen === 'kid' && kidById(view.kidId)) {
+      app.innerHTML = renderKid(kidById(view.kidId));
+    } else {
+      view.screen = 'home';
+      document.body.className = 'screen-home';
+      app.innerHTML = renderHome();
+    }
+  }
+
+  function renderWelcome() {
+    return `
+      <section class="welcome">
+        <div class="welcome-icon">⭐</div>
+        <h1>Family Rewards</h1>
+        <p>Chores, good behaviour and rewards. Everything stays on this device.</p>
+        <p>First, choose a grown-up PIN. Kids won’t be able to change points without it.</p>
+        <div class="actions" style="justify-content:center">
+          <button class="btn btn-primary btn-big" data-action="setup">🔒 Choose a PIN</button>
+        </div>
+        <p class="muted small">Moving to a new device?</p>
+        <button class="btn btn-soft" data-action="importBackup">📂 Restore from a backup</button>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+      </section>`;
+  }
+
+  function renderHome() {
+    const kids = state.kids.map((k) => {
+      const p = pendingFor(k.id).length;
+      const s = streak(k.id);
+      return `
+        <button class="kid-tile" style="--kid:${esc(k.color)}" data-action="openKid" data-id="${esc(k.id)}" aria-label="${esc(k.name)}">
+          <span class="kid-avatar">${esc(k.avatar)}</span>
+          <span class="kid-name">${esc(k.name)}</span>
+          <span class="kid-meta"><span class="pill">⭐ ${balance(k.id)}</span>${s ? `<span class="pill">🔥 ${s}</span>` : ''}${p ? `<span class="pill pill-wait">⏳ ${p}</span>` : ''}</span>
+        </button>`;
+    }).join('');
+    return `
+      <header class="topbar">
+        <div class="brand">⭐ Family Rewards</div>
+        <button class="btn btn-soft" data-action="openParent" aria-label="Grown-ups">🔒 Grown-ups</button>
+      </header>
+      ${state.kids.length ? `<section class="kid-picker">${kids}</section>` : `
+        <section class="empty"><div class="empty-icon">👋</div><p>Ask a grown-up to add the kids.</p>
+        <button class="btn btn-primary" data-action="openParent">🔒 Grown-ups</button></section>`}`;
+  }
+
+  function renderKid(kid) {
+    const pics = kid.pictureMode ? 'pictures' : '';
+    const pending = pendingFor(kid.id);
+    let body = '';
+    if (view.kidPanel === 'shop') body = renderShop(kid);
+    else if (view.kidPanel === 'week') body = renderKidWeek(kid);
+    else body = renderTaskGrid(kid);
+    const s = streak(kid.id);
+    return `
+      <div class="kid-view ${pics}" style="--kid:${esc(kid.color)}">
+        <header class="topbar kid-top">
+          <button class="btn btn-icon" data-action="home" aria-label="Home">🏠</button>
+          <div class="kid-id"><span class="kid-avatar-sm">${esc(kid.avatar)}</span><span class="kid-name-sm lbl">${esc(kid.name)}</span></div>
+          <div class="kid-stats">
+            <span class="stat" aria-label="Stars">⭐ <b>${balance(kid.id)}</b></span>
+            <span class="stat ${s ? '' : 'stat-dim'}" aria-label="Streak in days">🔥 <b>${s}</b></span>
+          </div>
+        </header>
+        ${progressHtml(kid)}
+        <nav class="kid-tabs" role="tablist">
+          ${kidTab('tasks', '🧹', 'Jobs')}${kidTab('shop', '🎁', 'Rewards')}${kidTab('week', '📅', 'My week')}
+        </nav>
+        <section class="kid-body">${body}</section>
+        ${pending.length ? `
+          <div class="wait-bar">
+            <span class="wait-text">⏳ ${pending.map((c) => esc(taskById(c.taskId)?.icon || '⭐')).join(' ')}<span class="lbl"> waiting for a grown-up</span></span>
+            <button class="btn btn-primary" data-action="kidApprove" aria-label="Grown-up check">🔒 ✅</button>
+          </div>` : ''}
+      </div>`;
+  }
+  function kidTab(id, icon, label) {
+    return `<button class="kid-tab ${view.kidPanel === id ? 'active' : ''}" role="tab" aria-selected="${view.kidPanel === id}" data-action="kidPanel" data-panel="${id}" aria-label="${label}">${icon}<span class="lbl"> ${label}</span></button>`;
+  }
+
+  function renderTaskGrid(kid) {
+    const tasks = state.tasks.filter((t) => forKid(t, kid));
+    if (!tasks.length) return `<div class="empty"><div class="empty-icon">🧹</div><p class="lbl">No jobs yet. Ask a grown-up to add some.</p></div>`;
+    const pendingIds = new Set(pendingFor(kid.id).map((c) => c.taskId));
+    const card = (t) => `
+      <button class="card task-card ${pendingIds.has(t.id) ? 'is-pending' : ''}" data-action="claim" data-id="${esc(t.id)}" aria-label="${esc(t.title)}, ${t.points} stars">
+        <span class="card-icon">${esc(t.icon)}</span>
+        <span class="card-title lbl">${esc(t.title)}</span>
+        ${starsHtml(t.points)}
+        ${pendingIds.has(t.id) ? '<span class="badge">⏳</span>' : ''}
+      </button>`;
+    const group = (kind, icon, label) => {
+      const list = tasks.filter((t) => t.kind === kind);
+      if (!list.length) return '';
+      return `<h2 class="group-title">${icon}<span class="lbl"> ${label}</span></h2><div class="grid">${list.map(card).join('')}</div>`;
+    };
+    return group('chore', '🧹', 'Jobs') + group('behaviour', '💛', 'Being kind and helpful');
+  }
+
+  function renderShop(kid) {
+    const bal = balance(kid.id);
+    const list = state.rewards.filter((r) => forKid(r, kid)).sort((a, b) => a.cost - b.cost);
+    if (!list.length) return `<div class="empty"><div class="empty-icon">🎁</div><p class="lbl">No rewards yet. Ask a grown-up to add some.</p></div>`;
+    return `<div class="grid">${list.map((r) => {
+      const can = bal >= r.cost;
+      const pct = Math.min(100, Math.round((bal / r.cost) * 100));
+      return `
+        <button class="card reward-card ${can ? 'can' : 'cant'}" data-action="reward" data-id="${esc(r.id)}" aria-label="${esc(r.title)}, ${r.cost} stars">
+          <span class="card-icon">${esc(r.icon)}</span>
+          <span class="card-title lbl">${esc(r.title)}</span>
+          <span class="price">⭐ ${r.cost}</span>
+          ${can ? '<span class="badge badge-ok">✅</span>' : `<span class="mini-bar"><span style="width:${pct}%"></span></span>`}
+        </button>`;
+    }).join('')}</div>`;
+  }
+
+  function renderKidWeek(kid) {
+    const start = weekStart(Date.now());
+    const today = dayKey(Date.now());
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const from = addDays(start, i);
+      const to = addDays(start, i + 1);
+      const n = earnedBetween(kid.id, from, to);
+      const letter = new Date(from).toLocaleDateString(undefined, { weekday: 'narrow' });
+      return `<div class="day ${dayKey(from) === today ? 'today' : ''} ${n ? 'has' : ''}"><span class="day-letter">${letter}</span><span class="day-star">${n ? '⭐' : '·'}</span><b>${n || ''}</b></div>`;
+    }).join('');
+    const total = earnedBetween(kid.id, start, addDays(start, 7));
+    return `<div class="week-strip">${days}</div>
+      <p class="week-total">⭐ ${total}<span class="lbl"> stars this week</span></p>
+      <p class="week-total">🔥 ${streak(kid.id)}<span class="lbl"> days in a row</span></p>`;
+  }
+
+  // ---------- parent mode ----------
+  const PARENT_TABS = [
+    ['approvals', '✅', 'Approvals'], ['kids', '🧒', 'Kids'], ['tasks', '🧹', 'Chores'], ['rewards', '🎁', 'Rewards'],
+    ['points', '±', 'Points'], ['history', '📅', 'History'], ['settings', '⚙️', 'Settings']
+  ];
+
+  function renderParent() {
+    const waiting = state.claims.length;
+    const tabs = PARENT_TABS.map(([id, icon, label]) =>
+      `<button class="ptab ${view.parentTab === id ? 'active' : ''}" data-action="parentTab" data-tab="${id}"><span class="ptab-icon">${icon}</span><span>${label}</span>${id === 'approvals' && waiting ? `<span class="count">${waiting}</span>` : ''}</button>`).join('');
+    let body = '';
+    switch (view.parentTab) {
+      case 'kids': body = renderParentKids(); break;
+      case 'tasks': body = renderParentTasks(); break;
+      case 'rewards': body = renderParentRewards(); break;
+      case 'points': body = renderParentPoints(); break;
+      case 'history': body = renderParentHistory(); break;
+      case 'settings': body = renderParentSettings(); break;
+      default: body = renderParentApprovals();
+    }
+    const overdue = backupOverdue();
+    return `
+      <div class="parent-view">
+        <header class="topbar parent-top">
+          <div class="brand">🔓 Grown-ups</div>
+          <button class="btn btn-soft" data-action="lockParent">🔒 Lock</button>
+        </header>
+        <div class="backup-line ${overdue ? 'overdue' : ''}" data-testid="backup-line">
+          <span>💾 ${lastBackupText()}${overdue ? ' · It’s a good time to save a backup.' : ''}</span>
+          ${overdue ? '<button class="btn btn-small" data-action="exportBackup">Export backup</button>' : ''}
+        </div>
+        <nav class="ptabs">${tabs}</nav>
+        <section class="pbody">${body}</section>
+      </div>`;
+  }
+
+  function claimRow(c) {
+    const kid = kidById(c.kidId);
+    const t = taskById(c.taskId);
+    if (!kid || !t) return '';
+    return `
+      <div class="row">
+        <span class="row-icon">${esc(kid.avatar)}</span><span class="row-icon">${esc(t.icon)}</span>
+        <span class="row-main"><b>${esc(t.title)}</b><small>${esc(kid.name)} · ${fmtDate(c.ts, { weekday: 'short', day: 'numeric', month: 'short' })} ${fmtTime(c.ts)}</small></span>
+        <span class="row-pts">+${t.points}</span>
+        <button class="btn btn-ok" data-action="approve" data-id="${esc(c.id)}" aria-label="Approve">✅</button>
+        <button class="btn btn-no" data-action="reject" data-id="${esc(c.id)}" aria-label="Not approved">✖️</button>
+      </div>`;
+  }
+
+  function renderParentApprovals() {
+    cleanOrphanClaims();
+    if (!state.kids.length) return setupHint();
+    if (!state.claims.length) return `<div class="empty"><div class="empty-icon">🎉</div><p>Nothing waiting for approval.</p></div>`;
+    return `<div class="list">${state.claims.slice().sort((a, b) => a.ts - b.ts).map(claimRow).join('')}</div>
+      <div class="actions"><button class="btn btn-primary" data-action="approveAll">✅ Approve all (${state.claims.length})</button></div>`;
+  }
+
+  function setupHint() {
+    return `<div class="hint"><h3>Getting started</h3>
+      <ol><li>Add each child on the <b>Kids</b> tab. Their names stay on this device.</li>
+      <li>Add chores and good behaviours on the <b>Chores</b> tab, or use the starter ideas.</li>
+      <li>Add rewards with star prices on the <b>Rewards</b> tab.</li>
+      <li>Tap <b>Lock</b> and hand the iPad over.</li></ol></div>`;
+  }
+
+  function kidScope(item) {
+    if (!item.kidIds.length) return 'Everyone';
+    return item.kidIds.map((id) => kidById(id)).filter(Boolean).map((k) => k.avatar + ' ' + esc(k.name)).join(', ') || 'Everyone';
+  }
+
+  function renderParentKids() {
+    const rows = state.kids.map((k) => `
+      <div class="row" style="--kid:${esc(k.color)}">
+        <span class="row-icon kid-dot">${esc(k.avatar)}</span>
+        <span class="row-main"><b>${esc(k.name)}</b><small>⭐ ${balance(k.id)} · ${k.pictureMode ? 'Pictures only' : 'Pictures and words'}</small></span>
+        <button class="btn btn-soft" data-action="editKid" data-id="${esc(k.id)}">Edit</button>
+      </div>`).join('');
+    return `${state.kids.length ? '' : setupHint()}
+      <div class="list">${rows}</div>
+      <div class="actions"><button class="btn btn-primary" data-action="editKid">➕ Add a child</button></div>`;
+  }
+
+  function renderParentTasks() {
+    const section = (kind, title) => {
+      const list = state.tasks.filter((t) => t.kind === kind);
+      return `<h3 class="ph">${title}</h3><div class="list">${list.map((t) => `
+        <div class="row"><span class="row-icon">${esc(t.icon)}</span>
+          <span class="row-main"><b>${esc(t.title)}</b><small>${kidScope(t)}</small></span>
+          <span class="row-pts">⭐ ${t.points}</span>
+          <button class="btn btn-soft" data-action="editTask" data-id="${esc(t.id)}">Edit</button></div>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
+    };
+    return `${section('chore', '🧹 Chores')}
+      <div class="actions"><button class="btn btn-primary" data-action="editTask" data-kind="chore">➕ Add chore</button></div>
+      ${section('behaviour', '💛 Good behaviours')}
+      <div class="actions"><button class="btn btn-primary" data-action="editTask" data-kind="behaviour">➕ Add good behaviour</button></div>
+      <div class="actions"><button class="btn btn-soft" data-action="starter" data-what="tasks">✨ Add starter ideas</button></div>`;
+  }
+
+  function renderParentRewards() {
+    const list = state.rewards.slice().sort((a, b) => a.cost - b.cost);
+    return `<h3 class="ph">🎁 Rewards shop</h3>
+      <p class="muted">Kids can look at rewards any time. Swapping stars for a reward always needs your PIN. Nothing here costs real money.</p>
+      <div class="list">${list.map((r) => `
+        <div class="row"><span class="row-icon">${esc(r.icon)}</span>
+          <span class="row-main"><b>${esc(r.title)}</b><small>${kidScope(r)}</small></span>
+          <span class="row-pts">⭐ ${r.cost}</span>
+          <button class="btn btn-soft" data-action="editReward" data-id="${esc(r.id)}">Edit</button></div>`).join('') || '<p class="muted">None yet.</p>'}</div>
+      <div class="actions"><button class="btn btn-primary" data-action="editReward">➕ Add reward</button>
+      <button class="btn btn-soft" data-action="starter" data-what="rewards">✨ Add starter ideas</button></div>`;
+  }
+
+  function renderParentPoints() {
+    if (!state.kids.length) return setupHint();
+    if (!kidById(view.adjustKid)) view.adjustKid = state.kids[0].id;
+    const kid = kidById(view.adjustKid);
+    const picker = state.kids.map((k) => `
+      <button class="chip ${k.id === kid.id ? 'active' : ''}" style="--kid:${esc(k.color)}" data-action="adjustKid" data-id="${esc(k.id)}">${esc(k.avatar)} ${esc(k.name)}</button>`).join('');
+    return `<h3 class="ph">± Add or take off stars</h3>
+      <div class="chips">${picker}</div>
+      <p class="big-balance">${esc(kid.avatar)} ⭐ <b data-testid="adjust-balance">${balance(kid.id)}</b></p>
+      <form class="adjust-form" data-form="adjust">
+        <label class="field"><span>How many stars</span>
+          <span class="stepper"><button type="button" class="btn btn-soft" data-step="-1" aria-label="Less">−</button>
+          <input type="number" name="amount" min="1" max="1000" value="1" inputmode="numeric">
+          <button type="button" class="btn btn-soft" data-step="1" aria-label="More">+</button></span></label>
+        <label class="field"><span>Reason (optional)</span><input type="text" name="reason" maxlength="60" placeholder="e.g. Helped with the shopping"></label>
+        <div class="actions">
+          <button type="submit" class="btn btn-no" name="dir" value="minus">➖ Take off</button>
+          <button type="submit" class="btn btn-ok" name="dir" value="plus">➕ Add bonus</button>
+        </div>
+      </form>`;
+  }
+
+  function renderParentHistory() {
+    const from = view.week;
+    const to = addDays(from, 7);
+    const entries = state.ledger.filter((e) => e.ts >= from && e.ts < to).sort((a, b) => b.ts - a.ts);
+    const isThisWeek = from === weekStart(Date.now());
+    const summary = state.kids.map((k) => {
+      const mine = entries.filter((e) => e.kidId === k.id);
+      const earned = mine.filter((e) => e.type === 'earn').reduce((s, e) => s + e.points, 0);
+      const spent = -mine.filter((e) => e.type === 'redeem').reduce((s, e) => s + e.points, 0);
+      const adj = mine.filter((e) => e.type === 'adjust').reduce((s, e) => s + e.points, 0);
+      return `<div class="sum-card" style="--kid:${esc(k.color)}"><div class="sum-head">${esc(k.avatar)} ${esc(k.name)}</div>
+        <div class="sum-nums"><span>Earned <b>+${earned}</b></span><span>Spent <b>−${spent}</b></span><span>Adjusted <b>${adj > 0 ? '+' : ''}${adj}</b></span></div></div>`;
+    }).join('');
+    let lastDay = '';
+    const rows = entries.map((e) => {
+      const kid = kidById(e.kidId);
+      const dk = dayKey(e.ts);
+      const head = dk !== lastDay ? `<h4 class="day-head">${fmtDate(e.ts, { weekday: 'long', day: 'numeric', month: 'short' })}</h4>` : '';
+      lastDay = dk;
+      const typeLabel = e.type === 'earn' ? 'Approved' : e.type === 'redeem' ? 'Reward' : (e.points < 0 ? 'Taken off' : 'Bonus');
+      return `${head}<div class="row row-hist">
+        <span class="row-icon">${kid ? esc(kid.avatar) : '❔'}</span><span class="row-icon">${esc(e.icon || '⭐')}</span>
+        <span class="row-main"><b>${esc(e.label || typeLabel)}</b><small>${typeLabel} · ${kid ? esc(kid.name) : 'Removed child'} · ${fmtTime(e.ts)}</small></span>
+        <span class="row-pts ${e.points < 0 ? 'neg' : ''}">${e.points > 0 ? '+' : ''}${e.points}</span>
+        <button class="btn btn-soft btn-small" data-action="undo" data-id="${esc(e.id)}" aria-label="Undo">↩︎ Undo</button></div>`;
+    }).join('');
+    return `<div class="week-nav">
+        <button class="btn btn-soft" data-action="week" data-dir="-1" aria-label="Previous week">◀</button>
+        <span class="week-label">${isThisWeek ? 'This week' : 'Week of'} · ${fmtDate(from, { day: 'numeric', month: 'short' })} to ${fmtDate(addDays(from, 6), { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+        <button class="btn btn-soft" data-action="week" data-dir="1" ${isThisWeek ? 'disabled' : ''} aria-label="Next week">▶</button>
+      </div>
+      <div class="sum-grid">${summary}</div>
+      <div class="list">${rows || '<p class="muted">Nothing happened this week.</p>'}</div>`;
+  }
+
+  function renderParentSettings() {
+    return `<h3 class="ph">💾 Backup</h3>
+      <p data-testid="settings-last-backup"><b>${lastBackupText()}</b></p>
+      <p class="muted">Everything lives only on this device. A backup file keeps your kids, chores, rewards, history and PIN safe if the iPad is reset or replaced. Keep it somewhere private, like iCloud Drive or Google Drive.</p>
+      <div class="actions">
+        <button class="btn btn-primary" data-action="exportBackup">💾 Export backup</button>
+        <button class="btn btn-soft" data-action="importBackup">📂 Import backup</button>
+        <input type="file" id="import-file" accept=".json,application/json" hidden>
+      </div>
+      <h3 class="ph">🔒 PIN</h3>
+      <div class="actions"><button class="btn btn-soft" data-action="changePin">Change PIN</button></div>
+      <h3 class="ph">🧹 Erase</h3>
+      <p class="muted">Removes everything from this device, including the PIN. Export a backup first if you might want it back.</p>
+      <div class="actions"><button class="btn btn-danger" data-action="eraseAll">Erase everything</button></div>
+      <p class="muted small">Family Rewards ${APP_VERSION} · ${navigator.serviceWorker && navigator.serviceWorker.controller ? 'Ready to work offline' : 'Offline mode starts after the next launch'}</p>`;
+  }
+
+  function cleanOrphanClaims() {
+    const before = state.claims.length;
+    state.claims = state.claims.filter((c) => kidById(c.kidId) && taskById(c.taskId));
+    if (state.claims.length !== before) save();
+  }
+
+  // ---------- modals ----------
+  function openModal(html, { dismissable = true, cls = '' } = {}) {
+    const wrap = document.createElement('div');
+    wrap.className = 'modal-backdrop';
+    wrap.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>`;
+    $('#modal-root').appendChild(wrap);
+    if (dismissable) wrap.addEventListener('click', (e) => { if (e.target === wrap) wrap.remove(); });
+    return wrap;
+  }
+  const closeAllModals = () => { $('#modal-root').innerHTML = ''; };
+
+  function confirmDialog({ icon = '❓', title, text = '', yes = 'Yes', no = 'Cancel', danger = false, pictures = false }) {
+    return new Promise((resolve) => {
+      const wrap = openModal(`
+        <div class="dialog ${pictures ? 'pictures' : ''}">
+          <div class="dialog-icon">${icon}</div>
+          ${title ? `<h2 class="lbl">${title}</h2>` : ''}
+          ${text ? `<p class="lbl">${text}</p>` : ''}
+          <div class="actions">
+            ${no ? `<button class="btn btn-soft" data-r="0">${no}</button>` : ''}
+            <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-r="1">${yes}</button>
+          </div>
+        </div>`, { dismissable: false });
+      wrap.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-r]');
+        if (!b) return;
+        wrap.remove();
+        resolve(b.dataset.r === '1');
+      });
+    });
+  }
+
+  /** Number pad. verify(pin) returns true to accept or an error string. Resolves with the PIN or null. */
+  function pinPad({ title, subtitle = '', verify }) {
+    return new Promise((resolve) => {
+      let pin = '';
+      let busy = false;
+      const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'back', '0', 'ok'];
+      const wrap = openModal(`
+        <div class="pin">
+          <div class="pin-title">🔒 ${esc(title)}</div>
+          ${subtitle ? `<div class="pin-sub">${esc(subtitle)}</div>` : ''}
+          <div class="pin-dots" aria-live="polite"></div>
+          <div class="pin-msg" role="alert"></div>
+          <div class="pin-grid">${keys.map((k) => `<button class="pin-key ${k === 'ok' ? 'pin-ok' : ''}" data-k="${k}" aria-label="${k === 'back' ? 'Delete' : k === 'ok' ? 'Done' : k}">${k === 'back' ? '⌫' : k === 'ok' ? '✓' : k}</button>`).join('')}</div>
+          <button class="btn btn-soft pin-cancel" data-cancel>Cancel</button>
+        </div>`, { dismissable: false, cls: 'modal-pin' });
+      const dots = $('.pin-dots', wrap);
+      const msg = $('.pin-msg', wrap);
+      const draw = () => {
+        const slots = Math.max(4, pin.length);
+        dots.innerHTML = Array.from({ length: slots }, (_, i) => `<span class="dot ${i < pin.length ? 'on' : ''}"></span>`).join('');
+      };
+      const shake = () => { const p = $('.pin', wrap); p.classList.remove('shake'); void p.offsetWidth; p.classList.add('shake'); };
+      const done = (val) => { document.removeEventListener('keydown', onKey); wrap.remove(); resolve(val); };
+      async function submit() {
+        if (pin.length < 4) { msg.textContent = 'Use 4 to 6 numbers.'; shake(); return; }
+        busy = true;
+        msg.textContent = 'Checking…';
+        let r;
+        try { r = await verify(pin); } catch (e) { r = e.message || 'Something went wrong.'; }
+        busy = false;
+        if (r === true) return done(pin);
+        msg.textContent = r || 'That’s not right. Try again.';
+        pin = '';
+        draw();
+        shake();
+      }
+      function press(k) {
+        if (busy) return;
+        if (k === 'ok') { submit(); return; }
+        if (k === 'back') pin = pin.slice(0, -1);
+        else if (pin.length < 6) pin += k;
+        msg.textContent = '';
+        draw();
+      }
+      const onKey = (e) => {
+        if (/^[0-9]$/.test(e.key)) press(e.key);
+        else if (e.key === 'Backspace') press('back');
+        else if (e.key === 'Enter') press('ok');
+        else if (e.key === 'Escape' && !busy) done(null);
+      };
+      document.addEventListener('keydown', onKey);
+      wrap.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-k]');
+        if (b) press(b.dataset.k);
+        else if (e.target.closest('[data-cancel]') && !busy) done(null);
+      });
+      draw();
+    });
+  }
+
+  async function askPin(title = 'Grown-up PIN') {
+    const r = await pinPad({
+      title,
+      verify: async (pin) => {
+        const lock = getLock();
+        if (lock.until > Date.now()) return lockMessage(lock.until);
+        if (await checkPin(pin)) { setLock({ fails: 0, until: 0 }); return true; }
+        const fails = (lock.fails || 0) + 1;
+        const until = fails >= 5 ? Date.now() + Math.min(5 * 60000, 30000 * 2 ** (fails - 5)) : 0;
+        setLock({ fails, until });
+        return until ? lockMessage(until) : 'That’s not right. Try again.';
+      }
+    });
+    return r !== null;
+  }
+
+  async function newPinFlow(title = 'Choose a PIN') {
+    const first = await pinPad({ title, subtitle: '4 to 6 numbers. Kids shouldn’t know it.', verify: async () => true });
+    if (first === null) return null;
+    return pinPad({ title: 'Type the same PIN again', verify: async (p) => (p === first ? true : 'Those didn’t match. Try again, or Cancel to start over.') });
+  }
+
+  function toast(text, kind = '') {
+    const t = document.createElement('div');
+    t.className = `toast ${kind}`;
+    t.textContent = text;
+    document.body.appendChild(t);
+    setTimeout(() => t.classList.add('show'), 10);
+    setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 400); }, 2600);
+  }
+
+  // ---------- celebration ----------
+  function celebrate(big = false, icon = '🎉') {
+    const root = $('#confetti-root');
+    const burst = document.createElement('div');
+    burst.className = 'burst';
+    burst.textContent = icon;
+    root.appendChild(burst);
+    setTimeout(() => burst.remove(), 1600);
+    if (reducedMotion()) return;
+    const colors = ['#ff6b6b', '#ffd43b', '#51cf66', '#339af0', '#cc5de8', '#ff922b'];
+    const n = big ? 90 : 45;
+    for (let i = 0; i < n; i++) {
+      const p = document.createElement('span');
+      const star = i % 6 === 0;
+      p.className = star ? 'confetti confetti-star' : 'confetti';
+      if (star) p.textContent = '⭐';
+      else p.style.background = colors[i % colors.length];
+      p.style.left = Math.random() * 100 + 'vw';
+      p.style.animationDuration = 1.6 + Math.random() * 1.4 + 's';
+      p.style.animationDelay = Math.random() * 0.3 + 's';
+      p.style.setProperty('--drift', (Math.random() * 40 - 20) + 'vw');
+      p.style.setProperty('--spin', (Math.random() * 720 - 360) + 'deg');
+      root.appendChild(p);
+      setTimeout(() => p.remove(), 3400);
+    }
+  }
+
+  // ---------- data changes ----------
+  function approveClaim(claimId) {
+    const c = state.claims.find((x) => x.id === claimId);
+    if (!c) return false;
+    const t = taskById(c.taskId);
+    state.claims = state.claims.filter((x) => x.id !== claimId);
+    if (!t || !kidById(c.kidId)) { save(); return false; }
+    state.ledger.push({ id: uid(), kidId: c.kidId, type: 'earn', points: t.points, ts: Date.now(), doneAt: c.ts, label: t.title, icon: t.icon, refId: t.id });
+    save();
+    return true;
+  }
+  function rejectClaim(claimId) {
+    state.claims = state.claims.filter((x) => x.id !== claimId);
+    save();
+  }
+
+  async function kidApprovalSheet(kid) {
+    const ok = await askPin('Grown-up check');
+    if (!ok) return;
+    const draw = () => {
+      const list = pendingFor(kid.id);
+      if (!list.length) { wrap.remove(); render(); return; }
+      $('.sheet-body', wrap).innerHTML = list.map(claimRow).join('');
+    };
+    const wrap = openModal(`<div class="sheet"><h2>${esc(kid.avatar)} ${esc(kid.name)}: check jobs</h2><div class="sheet-body list"></div>
+      <div class="actions"><button class="btn btn-soft" data-m="close">Done</button><button class="btn btn-primary" data-m="all">✅ Approve all</button></div></div>`, { dismissable: false });
+    wrap.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-action],[data-m]');
+      if (!b) return;
+      e.stopPropagation();
+      if (b.dataset.m === 'close') { wrap.remove(); render(); return; }
+      if (b.dataset.m === 'all') {
+        let n = 0;
+        pendingFor(kid.id).forEach((c) => { if (approveClaim(c.id)) n++; });
+        if (n) celebrate(true);
+        wrap.remove();
+        render();
+        return;
+      }
+      if (b.dataset.action === 'approve') { if (approveClaim(b.dataset.id)) celebrate(false, '⭐'); }
+      if (b.dataset.action === 'reject') rejectClaim(b.dataset.id);
+      render();
+      draw();
+    });
+    draw();
+  }
+
+  async function claimTask(taskId) {
+    const kid = kidById(view.kidId);
+    const t = taskById(taskId);
+    if (!kid || !t) return;
+    if (pendingFor(kid.id).some((c) => c.taskId === taskId)) {
+      await confirmDialog({ icon: `${esc(t.icon)}⏳`, title: 'Waiting for a grown-up', text: 'A grown-up needs to check this one.', yes: '👍', no: '', pictures: kid.pictureMode });
+      return;
+    }
+    const yes = await confirmDialog({ icon: esc(t.icon), title: `Did you do “${esc(t.title)}”?`, text: starsHtml(t.points), yes: '👍 Yes!', no: '✖️', pictures: kid.pictureMode });
+    if (!yes) return;
+    state.claims.push({ id: uid(), kidId: kid.id, taskId: t.id, ts: Date.now() });
+    save();
+    render();
+    celebrate(false, '👍');
+  }
+
+  async function rewardTap(rewardId) {
+    const kid = kidById(view.kidId);
+    const r = rewardById(rewardId);
+    if (!kid || !r) return;
+    const bal = balance(kid.id);
+    if (bal < r.cost) {
+      const need = r.cost - bal;
+      await confirmDialog({ icon: esc(r.icon), title: esc(r.title), text: `<span class="need">⭐ ${bal} / ${r.cost}</span><br>${need} more stars to go!`, yes: '👍', no: '', pictures: kid.pictureMode });
+      return;
+    }
+    const want = await confirmDialog({ icon: esc(r.icon), title: `${esc(r.title)} for ⭐ ${r.cost}?`, text: 'Ask a grown-up to unlock it.', yes: '🔒 Grown-up', no: '✖️', pictures: kid.pictureMode });
+    if (!want) return;
+    if (!(await askPin('Unlock a reward'))) return;
+    const sure = await confirmDialog({ icon: esc(r.icon), title: `Swap ⭐ ${r.cost} for ${esc(r.title)}?`, text: `${esc(kid.name)} will have ⭐ ${bal - r.cost} left.`, yes: '✅ Give reward', no: 'Not now' });
+    if (!sure) return;
+    if (balance(kid.id) < r.cost) return;
+    state.ledger.push({ id: uid(), kidId: kid.id, type: 'redeem', points: -r.cost, ts: Date.now(), doneAt: Date.now(), label: r.title, icon: r.icon, refId: r.id });
+    save();
+    render();
+    celebrate(true, esc(r.icon));
+  }
+
+  // ---------- forms ----------
+  function iconPicker(name, icons, current) {
+    const inList = icons.includes(current);
+    return `<div class="icon-grid">${icons.map((ic) => `
+      <label class="icon-opt"><input type="radio" name="${name}" value="${esc(ic)}" ${ic === current ? 'checked' : ''}><span>${esc(ic)}</span></label>`).join('')}</div>
+      <label class="field"><span>Or type any emoji</span><input type="text" name="${name}Custom" maxlength="8" value="${!inList && current ? esc(current) : ''}" autocomplete="off"></label>`;
+  }
+  function kidChecks(item) {
+    if (!state.kids.length) return '';
+    return `<fieldset class="field"><legend>Who is it for?</legend><div class="chips">${state.kids.map((k) => `
+      <label class="chip chip-check"><input type="checkbox" name="kids" value="${esc(k.id)}" ${!item || !item.kidIds.length || item.kidIds.includes(k.id) ? 'checked' : ''}> ${esc(k.avatar)} ${esc(k.name)}</label>`).join('')}</div></fieldset>`;
+  }
+  function stepper(name, value, min, max, label) {
+    return `<label class="field"><span>${label}</span><span class="stepper">
+      <button type="button" class="btn btn-soft" data-step="-1" aria-label="Less">−</button>
+      <input type="number" name="${name}" min="${min}" max="${max}" value="${value}" inputmode="numeric" required>
+      <button type="button" class="btn btn-soft" data-step="1" aria-label="More">+</button></span></label>`;
+  }
+
+  /** Opens a form in a sheet. onSubmit(formData, submitter) returns true to close. */
+  function formSheet(title, inner, onSubmit, extraButtons = '') {
+    const wrap = openModal(`<form class="sheet" novalidate>
+        <h2>${title}</h2>${inner}
+        <div class="form-msg" role="alert"></div>
+        <div class="actions">${extraButtons}<button type="button" class="btn btn-soft" data-m="cancel">Cancel</button><button type="submit" class="btn btn-primary">Save</button></div>
+      </form>`, { dismissable: false });
+    const form = $('form', wrap);
+    wrap.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-m],[data-step]');
+      if (!b) return;
+      if (b.dataset.step) {
+        const input = $('input[type=number]', b.parentElement);
+        input.value = clampInt(Number(input.value) + Number(b.dataset.step), Number(input.min), Number(input.max));
+        return;
+      }
+      if (b.dataset.m === 'cancel') wrap.remove();
+      if (b.dataset.m === 'delete' && onSubmit.onDelete) {
+        if (await onSubmit.onDelete()) wrap.remove();
+      }
+    });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const res = onSubmit(new FormData(form));
+      if (res === true) wrap.remove();
+      else if (typeof res === 'string') $('.form-msg', wrap).textContent = res;
+    });
+    const first = $('input[type=text]', form);
+    if (first && !first.value) setTimeout(() => first.focus(), 50);
+    return wrap;
+  }
+  const pickIcon = (fd, name) => (String(fd.get(name + 'Custom') || '').trim() || String(fd.get(name) || '')).slice(0, 8);
+  const pickKids = (fd) => {
+    const ids = fd.getAll('kids').map(String);
+    return ids.length === state.kids.length ? [] : ids;
+  };
+
+  function editKid(id) {
+    const kid = id ? kidById(id) : null;
+    const usedAvatars = new Set(state.kids.map((k) => k.avatar));
+    const avatar = kid ? kid.avatar : AVATARS.find((a) => !usedAvatars.has(a)) || AVATARS[0];
+    const color = kid ? kid.color : COLORS[state.kids.length % COLORS.length];
+    const handler = (fd) => {
+      const name = String(fd.get('name') || '').trim().slice(0, 20);
+      if (!name) return 'Please add a name.';
+      const data = { name, avatar: pickIcon(fd, 'avatar') || '⭐', color: String(fd.get('color') || COLORS[0]), pictureMode: fd.get('pictureMode') === 'on' };
+      if (kid) Object.assign(kid, data);
+      else state.kids.push({ id: uid(), ...data });
+      save();
+      render();
+      return true;
+    };
+    handler.onDelete = async () => {
+      const ok = await confirmDialog({ icon: '🗑️', title: `Remove ${esc(kid.name)}?`, text: 'This also removes their stars and history from this device.', yes: 'Remove', danger: true });
+      if (!ok) return false;
+      state.kids = state.kids.filter((k) => k.id !== kid.id);
+      state.ledger = state.ledger.filter((e) => e.kidId !== kid.id);
+      state.claims = state.claims.filter((c) => c.kidId !== kid.id);
+      for (const item of [...state.tasks, ...state.rewards]) item.kidIds = item.kidIds.filter((k) => k !== kid.id);
+      save();
+      render();
+      return true;
+    };
+    formSheet(kid ? 'Edit child' : 'Add a child', `
+      <label class="field"><span>Name or nickname</span><input type="text" name="name" maxlength="20" value="${kid ? esc(kid.name) : ''}" autocomplete="off" required></label>
+      <fieldset class="field"><legend>Picture</legend>${iconPicker('avatar', AVATARS, avatar)}</fieldset>
+      <fieldset class="field"><legend>Colour</legend><div class="color-grid">${COLORS.map((c) => `
+        <label class="color-opt"><input type="radio" name="color" value="${c}" ${c === color ? 'checked' : ''}><span style="background:${c}"></span></label>`).join('')}</div></fieldset>
+      <label class="toggle"><input type="checkbox" name="pictureMode" ${kid && kid.pictureMode ? 'checked' : ''}><span>Pictures only, for kids who can’t read yet. Hides words in their screens.</span></label>`,
+    handler, kid ? '<button type="button" class="btn btn-danger" data-m="delete">Remove</button>' : '');
+  }
+
+  function editTask(id, kind) {
+    const t = id ? taskById(id) : null;
+    const k = t ? t.kind : kind || 'chore';
+    const handler = (fd) => {
+      const title = String(fd.get('title') || '').trim().slice(0, 40);
+      if (!title) return 'Please add a name.';
+      const data = { kind: fd.get('kind') === 'behaviour' ? 'behaviour' : 'chore', title, icon: pickIcon(fd, 'icon') || '⭐', points: clampInt(fd.get('points'), 1, 100), kidIds: pickKids(fd) };
+      if (state.kids.length && fd.getAll('kids').length === 0) return 'Pick at least one child.';
+      if (t) Object.assign(t, data);
+      else state.tasks.push({ id: uid(), ...data });
+      save();
+      render();
+      return true;
+    };
+    handler.onDelete = async () => {
+      const ok = await confirmDialog({ icon: '🗑️', title: `Delete “${esc(t.title)}”?`, text: 'Stars already earned stay in the history.', yes: 'Delete', danger: true });
+      if (!ok) return false;
+      state.tasks = state.tasks.filter((x) => x.id !== t.id);
+      state.claims = state.claims.filter((c) => c.taskId !== t.id);
+      save();
+      render();
+      return true;
+    };
+    formSheet(t ? 'Edit' : k === 'behaviour' ? 'Add a good behaviour' : 'Add a chore', `
+      <div class="seg"><label><input type="radio" name="kind" value="chore" ${k === 'chore' ? 'checked' : ''}><span>🧹 Chore</span></label>
+        <label><input type="radio" name="kind" value="behaviour" ${k === 'behaviour' ? 'checked' : ''}><span>💛 Good behaviour</span></label></div>
+      <label class="field"><span>Name</span><input type="text" name="title" maxlength="40" value="${t ? esc(t.title) : ''}" autocomplete="off" required></label>
+      <fieldset class="field"><legend>Picture</legend>${iconPicker('icon', TASK_ICONS, t ? t.icon : TASK_ICONS[0])}</fieldset>
+      ${stepper('points', t ? t.points : 1, 1, 100, 'Stars')}
+      ${kidChecks(t)}`, handler, t ? '<button type="button" class="btn btn-danger" data-m="delete">Delete</button>' : '');
+  }
+
+  function editReward(id) {
+    const r = id ? rewardById(id) : null;
+    const handler = (fd) => {
+      const title = String(fd.get('title') || '').trim().slice(0, 40);
+      if (!title) return 'Please add a name.';
+      if (state.kids.length && fd.getAll('kids').length === 0) return 'Pick at least one child.';
+      const data = { title, icon: pickIcon(fd, 'icon') || '🎁', cost: clampInt(fd.get('cost'), 1, 1000), kidIds: pickKids(fd) };
+      if (r) Object.assign(r, data);
+      else state.rewards.push({ id: uid(), ...data });
+      save();
+      render();
+      return true;
+    };
+    handler.onDelete = async () => {
+      const ok = await confirmDialog({ icon: '🗑️', title: `Delete “${esc(r.title)}”?`, yes: 'Delete', danger: true });
+      if (!ok) return false;
+      state.rewards = state.rewards.filter((x) => x.id !== r.id);
+      save();
+      render();
+      return true;
+    };
+    formSheet(r ? 'Edit reward' : 'Add a reward', `
+      <label class="field"><span>Name</span><input type="text" name="title" maxlength="40" value="${r ? esc(r.title) : ''}" autocomplete="off" required></label>
+      <fieldset class="field"><legend>Picture</legend>${iconPicker('icon', REWARD_ICONS, r ? r.icon : REWARD_ICONS[0])}</fieldset>
+      ${stepper('cost', r ? r.cost : 10, 1, 1000, 'Price in stars')}
+      ${kidChecks(r)}`, handler, r ? '<button type="button" class="btn btn-danger" data-m="delete">Delete</button>' : '');
+  }
+
+  async function addStarter(what) {
+    const kinds = what === 'rewards' ? ['reward'] : ['chore', 'behaviour'];
+    let added = 0;
+    for (const kind of kinds) {
+      for (const [title, icon, pts] of STARTER[kind]) {
+        if (kind === 'reward') {
+          if (state.rewards.some((r) => r.title === title)) continue;
+          state.rewards.push({ id: uid(), title, icon, cost: pts, kidIds: [] });
+        } else {
+          if (state.tasks.some((t) => t.title === title)) continue;
+          state.tasks.push({ id: uid(), kind, title, icon, points: pts, kidIds: [] });
+        }
+        added++;
+      }
+    }
+    save();
+    render();
+    toast(added ? `Added ${added} ideas. Edit or delete any of them.` : 'The starter ideas are already here.');
+  }
+
+  // ---------- backup ----------
+  function isIOS() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  async function exportBackup() {
+    const name = `family-rewards-backup-${dayKey(Date.now())}.json`;
+    const payload = { app: APP_ID, format: BACKUP_FORMAT, appVersion: APP_VERSION, exportedAt: new Date().toISOString(), data: state };
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const marked = () => {
+      state.settings.lastBackupAt = Date.now();
+      save();
+      render();
+    };
+    // On iPad the share sheet ("Save to Files") is the reliable way to save a file from a home-screen app.
+    if (isIOS() && navigator.canShare) {
+      try {
+        const file = new File([blob], name, { type: 'application/json' });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file] });
+          marked();
+          toast('Backup saved.');
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') { toast('Backup cancelled.'); return; }
+        console.warn('Share failed, falling back to download', e);
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
+    marked();
+    toast(`Downloaded ${name}`);
+  }
+
+  function validateBackup(obj) {
+    if (!obj || typeof obj !== 'object') return { error: 'This file isn’t a Family Rewards backup.' };
+    if (obj.app !== APP_ID || !obj.data) return { error: 'This file isn’t a Family Rewards backup.' };
+    if (obj.format !== BACKUP_FORMAT) return { error: 'This backup was made by a different version of the app and can’t be read.' };
+    const data = normalizeState(obj.data);
+    if (!data) return { error: 'This backup file is damaged and can’t be restored.' };
+    if (!data.pin) return { error: 'This backup has no PIN in it, so it can’t be restored.' };
+    const exportedAt = Date.parse(obj.exportedAt);
+    return { data, exportedAt: Number.isFinite(exportedAt) ? exportedAt : null };
+  }
+
+  async function importFile(file) {
+    if (!file) return;
+    if (file.size > MAX_IMPORT_BYTES) { await confirmDialog({ icon: '⚠️', title: 'That file is too big to be a backup.', yes: 'OK', no: '' }); return; }
+    let parsed;
+    try { parsed = JSON.parse(await file.text()); } catch (e) { parsed = null; }
+    const res = validateBackup(parsed);
+    if (res.error) { await confirmDialog({ icon: '⚠️', title: 'Can’t import this file', text: res.error, yes: 'OK', no: '' }); return; }
+    const d = res.data;
+    const when = res.exportedAt ? fmtDate(res.exportedAt) + ' ' + fmtTime(res.exportedAt) : 'an unknown date';
+    const ok = await confirmDialog({
+      icon: '📂',
+      title: 'Replace everything on this device?',
+      text: `This backup is from ${esc(when)}. It has ${d.kids.length} ${d.kids.length === 1 ? 'child' : 'children'}, ${d.tasks.length} chores and behaviours, ${d.rewards.length} rewards and ${d.ledger.length} history entries.<br><br>Everything on this device now will be replaced, and the PIN will change to the one saved in the backup. This can’t be undone.`,
+      yes: 'Replace everything',
+      no: 'Cancel',
+      danger: true
+    });
+    if (!ok) { toast('Nothing was changed.'); return; }
+    d.settings.lastBackupAt = res.exportedAt || Date.now();
+    state = d;
+    save();
+    view.kidId = null;
+    render();
+    toast('Backup restored.');
+  }
+
+  // ---------- parent session ----------
+  function bumpIdle() {
+    if (!parentUnlocked) return;
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => { lockParent(); toast('Grown-up mode locked.'); }, PARENT_IDLE_MS);
+  }
+  function lockParent() {
+    parentUnlocked = false;
+    clearTimeout(idleTimer);
+    closeAllModals();
+    view.screen = 'home';
+    render();
+  }
+
+  // ---------- actions ----------
+  const actions = {
+    async setup() {
+      const pin = await newPinFlow();
+      if (pin === null) return;
+      try {
+        state.pin = await makePinRecord(pin);
+      } catch (e) {
+        await confirmDialog({ icon: '⚠️', title: 'Couldn’t save the PIN', text: esc(e.message), yes: 'OK', no: '' });
+        return;
+      }
+      save();
+      parentUnlocked = true;
+      view.screen = 'parent';
+      view.parentTab = 'kids';
+      bumpIdle();
+      render();
+      editKid();
+    },
+    home() { view.screen = 'home'; view.kidId = null; render(); },
+    openKid(d) { view.screen = 'kid'; view.kidId = d.id; view.kidPanel = 'tasks'; render(); },
+    kidPanel(d) { view.kidPanel = d.panel; render(); },
+    claim(d) { claimTask(d.id); },
+    reward(d) { rewardTap(d.id); },
+    kidApprove() { const k = kidById(view.kidId); if (k) kidApprovalSheet(k); },
+    async openParent() {
+      if (!(await askPin('Grown-up PIN'))) return;
+      parentUnlocked = true;
+      view.screen = 'parent';
+      view.parentTab = state.kids.length ? 'approvals' : 'kids';
+      bumpIdle();
+      render();
+    },
+    lockParent() { lockParent(); },
+    parentTab(d) { view.parentTab = d.tab; if (d.tab === 'history') view.week = weekStart(Date.now()); render(); },
+    approve(d) { if (approveClaim(d.id)) celebrate(false, '⭐'); render(); },
+    reject(d) { rejectClaim(d.id); render(); },
+    approveAll() {
+      let n = 0;
+      state.claims.slice().forEach((c) => { if (approveClaim(c.id)) n++; });
+      if (n) celebrate(true);
+      render();
+    },
+    editKid(d) { editKid(d.id); },
+    editTask(d) { editTask(d.id, d.kind); },
+    editReward(d) { editReward(d.id); },
+    starter(d) { addStarter(d.what); },
+    adjustKid(d) { view.adjustKid = d.id; render(); },
+    week(d) {
+      const next = addDays(view.week, Number(d.dir) * 7);
+      view.week = weekStart(Math.min(next, Date.now()) + 3600000); // stay aligned to Monday across clock changes
+      render();
+    },
+    async undo(d) {
+      const e = state.ledger.find((x) => x.id === d.id);
+      if (!e) return;
+      const kid = kidById(e.kidId);
+      const ok = await confirmDialog({ icon: '↩︎', title: 'Undo this entry?', text: `${esc(e.label || 'Entry')} (${e.points > 0 ? '+' : ''}${e.points}) for ${kid ? esc(kid.name) : 'a removed child'} will be removed and their stars updated.`, yes: 'Undo', danger: true });
+      if (!ok) return;
+      state.ledger = state.ledger.filter((x) => x.id !== e.id);
+      save();
+      render();
+    },
+    exportBackup() { exportBackup(); },
+    importBackup() {
+      const input = $('#import-file');
+      if (!input) return;
+      input.value = '';
+      input.click();
+    },
+    async changePin() {
+      const ok = await askPin('Current PIN');
+      if (!ok) return;
+      const pin = await newPinFlow('New PIN');
+      if (pin === null) { toast('PIN not changed.'); return; }
+      state.pin = await makePinRecord(pin);
+      save();
+      toast('PIN changed.');
+    },
+    async eraseAll() {
+      const ok = await confirmDialog({ icon: '⚠️', title: 'Erase everything?', text: 'All kids, chores, rewards, stars, history and the PIN will be removed from this device. This can’t be undone.', yes: 'Erase everything', danger: true });
+      if (!ok) return;
+      if (!(await askPin('Type your PIN to erase'))) return;
+      state = defaultState();
+      save();
+      parentUnlocked = false;
+      view.screen = 'home';
+      render();
+    }
+  };
+
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-action]');
+    if (!el || el.closest('.modal')) return; // modals handle their own buttons
+    const fn = actions[el.dataset.action];
+    if (fn) { e.preventDefault(); fn({ ...el.dataset }); }
+  });
+
+  // Steppers and the adjust form live in the main page in parent mode.
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-step]');
+    if (!b || b.closest('.modal')) return;
+    const input = $('input[type=number]', b.parentElement);
+    input.value = clampInt(Number(input.value) + Number(b.dataset.step), Number(input.min), Number(input.max));
+  });
+
+  document.addEventListener('submit', async (e) => {
+    const form = e.target;
+    if (form.dataset.form !== 'adjust') return;
+    e.preventDefault();
+    const kid = kidById(view.adjustKid);
+    if (!kid) return;
+    const fd = new FormData(form);
+    const dir = e.submitter ? e.submitter.value : 'plus';
+    let amount = clampInt(fd.get('amount'), 1, 1000);
+    const reason = String(fd.get('reason') || '').trim().slice(0, 60);
+    if (dir === 'minus') {
+      const bal = balance(kid.id);
+      if (bal <= 0) { toast(`${kid.name} has no stars to take off.`, 'warn'); return; }
+      amount = Math.min(amount, bal);
+      const ok = await confirmDialog({ icon: '➖', title: `Take ⭐ ${amount} off ${esc(kid.name)}?`, text: reason ? esc(reason) : '', yes: 'Take off', danger: true });
+      if (!ok) return;
+      state.ledger.push({ id: uid(), kidId: kid.id, type: 'adjust', points: -amount, ts: Date.now(), doneAt: Date.now(), label: reason || 'Stars taken off', icon: '➖', refId: null });
+    } else {
+      state.ledger.push({ id: uid(), kidId: kid.id, type: 'adjust', points: amount, ts: Date.now(), doneAt: Date.now(), label: reason || 'Bonus stars', icon: '🌟', refId: null });
+      celebrate(false, '🌟');
+    }
+    save();
+    render();
+  });
+
+  document.addEventListener('change', (e) => {
+    if (e.target && e.target.id === 'import-file') importFile(e.target.files && e.target.files[0]);
+  });
+
+  ['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, bumpIdle, { passive: true }));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && parentUnlocked) lockParent();
+  });
+  // Re-render at midnight-ish so streaks and "today" stay right if the app is left open.
+  setInterval(() => { if (!document.querySelector('.modal') && view.screen !== 'parent') render(); }, 5 * 60000);
+
+  // Stop pinch zoom and double-tap zoom on iOS, which kids trigger by accident.
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Service worker not registered', err));
+    });
+  }
+
+  render();
+  window.__familyRewards = { version: APP_VERSION }; // handy for checking the loaded version
+})();
