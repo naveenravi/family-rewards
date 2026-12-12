@@ -5,7 +5,7 @@
   'use strict';
 
   // ---------- constants ----------
-  const APP_VERSION = '1.0.1';
+  const APP_VERSION = '1.0.2';
   const STORE_KEY = 'familyRewards.v1';
   const LOCK_KEY = 'familyRewards.pinLock';
   const APP_ID = 'family-rewards';
@@ -375,7 +375,7 @@
   function renderParent() {
     const waiting = state.claims.length;
     const tabs = PARENT_TABS.map(([id, icon, label]) =>
-      `<button class="ptab ${view.parentTab === id ? 'active' : ''}" data-action="parentTab" data-tab="${id}"><span class="ptab-icon">${icon}</span><span>${label}</span>${id === 'approvals' && waiting ? `<span class="count">${waiting}</span>` : ''}</button>`).join('');
+      `<button class="ptab ${view.parentTab === id || (id === 'settings' && view.parentTab === 'help') ? 'active' : ''}" data-action="parentTab" data-tab="${id}"><span class="ptab-icon">${icon}</span><span>${label}</span>${id === 'approvals' && waiting ? `<span class="count">${waiting}</span>` : ''}</button>`).join('');
     let body = '';
     switch (view.parentTab) {
       case 'kids': body = renderParentKids(); break;
@@ -384,6 +384,7 @@
       case 'points': body = renderParentPoints(); break;
       case 'history': body = renderParentHistory(); break;
       case 'settings': body = renderParentSettings(); break;
+      case 'help': body = renderParentHelp(); break;
       default: body = renderParentApprovals();
     }
     const overdue = backupOverdue();
@@ -536,7 +537,9 @@
   }
 
   function renderParentSettings() {
-    return `<h3 class="ph">💾 Backup</h3>
+    return `<h3 class="ph">📖 Help</h3>
+      <div class="actions"><button class="btn btn-primary" data-action="parentTab" data-tab="help">📖 How to use Family Rewards</button></div>
+      <h3 class="ph">💾 Backup</h3>
       <p data-testid="settings-last-backup"><b>${lastBackupText()}</b></p>
       <p class="muted">Everything lives only on this device. A backup file keeps your kids, chores, rewards, history and PIN safe if the iPad is reset or replaced. Keep it somewhere private, like iCloud Drive or Google Drive.</p>
       <div class="actions">
@@ -550,6 +553,74 @@
       <p class="muted">Removes everything from this device, including the PIN. Export a backup first if you might want it back.</p>
       <div class="actions"><button class="btn btn-danger" data-action="eraseAll">Erase everything</button></div>
       <p class="muted small">Family Rewards ${APP_VERSION} · ${navigator.serviceWorker && navigator.serviceWorker.controller ? 'Ready to work offline' : 'Offline mode starts after the next launch'}</p>`;
+  }
+
+
+  function renderParentHelp() {
+    const sec = (icon, title, body, open = false) => `<details class="help-sec" ${open ? 'open' : ''}><summary><span class="help-icon">${icon}</span>${title}</summary><div class="help-body">${body}</div></details>`;
+    return `<div class="help">
+      <div class="help-top">
+        <button class="btn btn-soft" data-action="parentTab" data-tab="settings">◀ Settings</button>
+        <h3 class="ph">📖 How to use Family Rewards</h3>
+      </div>
+      <p class="muted">A quick guide for grown-ups. Tap a topic to open it.</p>
+      ${sec('🚀', 'Quick start', `<ol>
+        <li>On <b>Kids</b>, add each child with a picture and colour.</li>
+        <li>On <b>Chores</b>, add chores and good behaviours with stars, or tap <b>Add starter ideas</b>.</li>
+        <li>On <b>Rewards</b>, add rewards with a star price.</li>
+        <li>Tap <b>Lock</b>, then hand over the iPad. Kids tap their own picture to start.</li></ol>`, true)}
+      ${sec('🧒', 'Kids and pictures-only mode', `<ul>
+        <li>Each child gets a name, a picture and a colour. Their name stays on this device.</li>
+        <li>Tick <b>Pictures only</b> for a child who can’t read yet. Their screens then show big pictures and stars with no words.</li>
+        <li>For a picture that isn’t in the grid, type any emoji in the box under it. Tapping a picture in the grid clears the box, and the big preview shows what will be saved.</li>
+        <li>Removing a child also removes their stars and history.</li></ul>`)}
+      ${sec('🧹', 'Chores and good behaviours', `<ul>
+        <li><b>Chores</b> are jobs, like making the bed. <b>Good behaviours</b> are things like being kind or good listening.</li>
+        <li>Each one is worth 1 to 100 stars. Small numbers (1 to 5) show as rows of stars, which is easier for little ones to count.</li>
+        <li>Use <b>Who is it for?</b> to show an item to only one child, for example harder jobs for an older child.</li>
+        <li>Deleting a chore keeps any stars already earned from it.</li></ul>`)}
+      ${sec('✅', 'Claiming and approving', `<ul>
+        <li>A child taps a chore and then 👍 to say they did it. It shows ⏳ until a grown-up checks it.</li>
+        <li>Approve from the child’s screen with the 🔒✅ button at the bottom, or from the <b>Approvals</b> tab. Both need the PIN.</li>
+        <li>✅ gives the stars and a celebration. ✖️ declines it with no stars and nothing is recorded.</li>
+        <li>A child can have only one claim waiting for each chore. Once it’s approved or declined, they can claim it again.</li></ul>`)}
+      ${sec('🎁', 'Rewards shop', `<ul>
+        <li>Kids can look at the rewards any time. The progress bar on their screen shows how close they are to the next one.</li>
+        <li>When they have enough stars, they tap the reward, then a grown-up enters the PIN and confirms. The stars are taken off.</li>
+        <li>Nothing in the app costs real money, and kids can’t swap stars without the PIN.</li></ul>`)}
+      ${sec('±', 'Adding or taking off stars', `<ul>
+        <li>On <b>Points</b>, pick a child, choose how many stars and add a reason if you like.</li>
+        <li><b>Add bonus</b> gives extra stars. <b>Take off</b> removes stars and asks you to confirm.</li>
+        <li>Stars can’t go below zero. Taking off stars is only possible in grown-up mode.</li></ul>`)}
+      ${sec('🔥', 'Streaks and the week', `<ul>
+        <li>The 🔥 number is how many days in a row the child has had at least one approved job or behaviour. It goes by the day they claimed it, so approving later in the evening still counts.</li>
+        <li>A streak stays alive until the end of today, so a child doesn’t lose it first thing in the morning.</li>
+        <li>The 📅 tab on a child’s screen shows the stars they earned each day this week.</li></ul>`)}
+      ${sec('📅', 'History and undo', `<ul>
+        <li><b>History</b> shows each week from Monday to Sunday: what each child earned, spent and had adjusted, and every entry.</li>
+        <li>Use ◀ and ▶ to see earlier weeks.</li>
+        <li><b>Undo</b> removes one entry and updates that child’s stars. Use it if something was approved by mistake.</li></ul>`)}
+      ${sec('💾', 'Backups and moving to a new device', `<ul>
+        <li>Everything is saved only on this device. A backup is a single file with all kids, chores, rewards, history and the PIN.</li>
+        <li><b>Export backup</b> in Settings. On iPad, choose <b>Save to Files</b> (for example to iCloud Drive). The file is named with today’s date.</li>
+        <li>The top of grown-up mode shows when you last backed up, and reminds you after 7 days.</li>
+        <li><b>Import backup</b> replaces everything on this device with the file, including the PIN. It always asks first.</li>
+        <li>On a new device, open the app and tap <b>Restore from a backup</b> on the first screen.</li>
+        <li>Keep backup files private, because they include the kids’ names.</li></ul>`)}
+      ${sec('🔒', 'PIN and safety', `<ul>
+        <li>The PIN protects grown-up mode, approvals, rewards and taking off stars. It’s stored only as a scrambled code (a hash), never as the number itself.</li>
+        <li>After 5 wrong tries the PIN pad pauses for 30 seconds, and longer after more wrong tries.</li>
+        <li>Grown-up mode locks by itself after 3 minutes without a tap, or when you leave the app.</li>
+        <li>To change the PIN, use <b>Change PIN</b> in Settings.</li>
+        <li>There’s no PIN reset, so kids can’t get around it. Write the PIN down somewhere the kids won’t find it. A backup brings back the PIN it was saved with.</li>
+        <li>If the PIN is lost, the only way back in is to start fresh: remove the app from the home screen and add it again from the browser.</li></ul>`)}
+      ${sec('📲', 'Installing, offline and updates', `<ul>
+        <li>On iPad, open the link in Safari, tap Share, then <b>Add to Home Screen</b>. Always use the home-screen icon, because Safari tabs keep separate data.</li>
+        <li>On Android, open the link in Chrome and choose <b>Install app</b> or <b>Add to Home screen</b>.</li>
+        <li>The app works without internet once it has been opened.</li>
+        <li>To get a new version, close the app fully and open it again. The version number is at the bottom of Settings.</li></ul>`)}
+      <div class="actions"><button class="btn btn-soft" data-action="parentTab" data-tab="settings">◀ Back to Settings</button></div>
+    </div>`;
   }
 
   function cleanOrphanClaims() {
@@ -1151,7 +1222,7 @@
       render();
     },
     lockParent() { lockParent(); },
-    parentTab(d) { view.parentTab = d.tab; if (d.tab === 'history') view.week = weekStart(Date.now()); render(); },
+    parentTab(d) { view.parentTab = d.tab; if (d.tab === 'history') view.week = weekStart(Date.now()); render(); if (d.tab === 'help') window.scrollTo(0, 0); },
     approve(d) { if (approveClaim(d.id)) celebrate(false, '⭐'); render(); },
     reject(d) { rejectClaim(d.id); render(); },
     approveAll() {

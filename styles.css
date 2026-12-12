@@ -198,6 +198,17 @@ h1, h2, h3, h4 { margin: 0.3em 0; }
 .sum-nums { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); }
 .sum-nums b { color: var(--ink); }
 
+/* ---------- help ---------- */
+.help-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
+.help-sec { background: #fff; border-radius: 18px; margin: 10px 0; box-shadow: 0 2px 0 rgba(45, 42, 74, 0.08); }
+.help-sec summary { min-height: 64px; display: flex; align-items: center; gap: 12px; padding: 0 18px; font-weight: 800; font-size: 20px; cursor: pointer; list-style: none; }
+.help-sec summary::-webkit-details-marker { display: none; }
+.help-sec summary::after { content: '▸'; margin-left: auto; color: var(--muted); transition: transform 0.15s; }
+.help-sec[open] summary::after { transform: rotate(90deg); }
+.help-icon { font-size: 28px; width: 36px; text-align: center; }
+.help-body { padding: 0 20px 14px; line-height: 1.5; }
+.help-body li { margin: 6px 0; }
+
 /* ---------- forms ---------- */
 .field { display: flex; flex-direction: column; gap: 6px; margin: 14px 0; border: 0; padding: 0; }
 .field > span, .field legend { font-weight: 700; }

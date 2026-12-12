@@ -127,6 +127,18 @@ await page.screenshot({ path: `${SHOTS}/10-history.png` });
 // Backup line
 check('backup line says never', (await page.locator('[data-testid="backup-line"]').innerText()).includes('never'));
 await page.click('[data-tab="settings"]');
+// Help page
+check('settings has help button', (await page.locator('.pbody [data-tab="help"]').count()) === 1);
+await page.click('.pbody [data-tab="help"]');
+check('help page opens', (await page.locator('.help .help-sec').count()) >= 10);
+check('settings tab stays highlighted on help', (await page.locator('.ptab.active[data-tab="settings"]').count()) === 1);
+await page.locator('.help-sec summary', { hasText: 'Backups' }).click();
+check('help topic opens on tap', await page.locator('.help-sec', { hasText: 'Backups' }).evaluate((d) => d.open));
+const smallHelp = await page.evaluate(() => [...document.querySelectorAll('button, summary')].filter((b) => b.offsetParent && b.getBoundingClientRect().height < 59.5).map((b) => b.textContent.trim()));
+check('help page tap targets at least 60px', smallHelp.length === 0, smallHelp.join(' | '));
+await page.screenshot({ path: `${SHOTS}/10b-help.png`, fullPage: true });
+await page.locator('.help [data-tab="settings"]').last().click();
+check('back to settings from help', (await page.locator('.pbody [data-action="exportBackup"]').count()) === 1);
 const [dl] = await Promise.all([page.waitForEvent('download'), page.click('.pbody [data-action="exportBackup"]')]);
 const fname = dl.suggestedFilename();
 check('export filename', /^family-rewards-backup-\d{4}-\d{2}-\d{2}\.json$/.test(fname), fname);
