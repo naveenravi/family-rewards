@@ -1,1 +1,54 @@
-# family-rewards
+# Family Rewards
+
+A bright, offline-first chores and rewards app for kids that installs on a home screen (PWA). Built for an iPad in landscape, and it also works on Android phones.
+
+- **Kids** tap a chore or good behaviour to claim it. A grown-up approves it with the PIN.
+- **Stars** build towards rewards, with a progress bar to the next reward, a daily streak and a small celebration.
+- **Pictures-only mode** per child hides words for kids who can't read yet.
+- **Parent mode** (PIN) to add kids, chores, good behaviours and rewards, approve claims, add or take off stars, and see a weekly history.
+- **Backup**: export to `family-rewards-backup-YYYY-MM-DD.json` and import it again, with a reminder after 7 days.
+
+Nothing is sold and nothing costs money: rewards are things the family agrees on, and swapping stars for a reward always needs the PIN.
+
+## Privacy
+
+There are no accounts, servers or analytics. Kids' names and everything else are stored only in the browser's `localStorage` on the device. The PIN is stored as a salted PBKDF2-SHA256 hash (Web Crypto), never as plain text. Backup files contain the kids' names, history and the PIN hash, so keep them somewhere private.
+
+## Install on an iPad
+
+1. Open the GitHub Pages link in **Safari**.
+2. Tap **Share**, then **Add to Home Screen**, then **Add**.
+3. Open it from the home screen, choose a PIN, add the kids, then add chores and rewards (or use the starter ideas).
+
+On Android, open the link in Chrome and choose **Install app** (or **Add to Home screen**) from the menu.
+
+Data belongs to the browser it was created in. A home-screen app on iPad keeps its own storage, separate from Safari tabs, so set it up from the home-screen icon.
+
+## Files
+
+| File | What it does |
+| --- | --- |
+| `index.html` | App shell and iOS home-screen tags |
+| `app.js` | All app logic: state, PIN, screens, backup |
+| `styles.css` | Look and feel |
+| `sw.js` | Service worker that caches the app for offline use. Bump `CACHE` when files change. |
+| `manifest.webmanifest`, `icons/` | Install metadata and icons |
+| `tests/e2e.mjs` | Headless browser test of the main flows |
+
+No build step: the files are served as they are.
+
+## Run locally and test
+
+```sh
+npx http-server . -p 8080 -c-1
+# app at http://localhost:8080/
+```
+
+The end-to-end test expects the app at `/family-rewards/` (like GitHub Pages):
+
+```sh
+mkdir -p /tmp/site && ln -s "$PWD" /tmp/site/family-rewards
+npx http-server /tmp/site -p 8080 -c-1 &
+npm install --no-save playwright && npx playwright install chromium
+node tests/e2e.mjs
+```
