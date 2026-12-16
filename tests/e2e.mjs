@@ -81,6 +81,20 @@ check('balance still 0 before approval', (await balanceOnKid()) === 0);
 await page.waitForTimeout(400);
 await page.screenshot({ path: `${SHOTS}/06-claimed.png` });
 
+// A chore tapped by mistake can be taken back while it waits
+await page.locator('.task-card', { hasText: 'Brush your teeth' }).click();
+await page.click('.modal [data-r="1"]');
+check('second claim waiting', (await page.locator('.task-card.is-pending').count()) === 2);
+await page.locator('.task-card', { hasText: 'Brush your teeth' }).click();
+check('waiting chore offers take back', (await page.locator('.modal [data-r="0"]').innerText()).includes('Take it back'));
+await page.click('.modal [data-r="1"]');
+check('keep it leaves the claim waiting', (await page.locator('.task-card.is-pending').count()) === 2);
+await page.locator('.task-card', { hasText: 'Brush your teeth' }).click();
+await page.click('.modal [data-r="0"]');
+await page.waitForTimeout(200);
+check('take it back removes only that claim', (await page.locator('.task-card.is-pending').count()) === 1 && (await page.locator('.task-card.is-pending', { hasText: 'Make your bed' }).count()) === 1);
+check('take it back changes no stars', (await balanceOnKid()) === 0);
+
 // wrong PIN then right PIN
 await page.click('[data-action="kidApprove"]');
 await pin('9999');

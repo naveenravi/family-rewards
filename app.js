@@ -5,7 +5,7 @@
   'use strict';
 
   // ---------- constants ----------
-  const APP_VERSION = '1.0.3';
+  const APP_VERSION = '1.0.4';
   const STORE_KEY = 'familyRewards.v1';
   const LOCK_KEY = 'familyRewards.pinLock';
   const APP_ID = 'family-rewards';
@@ -618,7 +618,8 @@
         <li>A child taps a chore and then 👍 to say they did it. It shows ⏳ until a grown-up checks it.</li>
         <li>Approve from the child’s screen with the 🔒✅ button at the bottom, or from the <b>Approvals</b> tab. Both need the PIN.</li>
         <li>✅ gives the stars and a celebration. ✖️ declines it with no stars and nothing is recorded.</li>
-        <li>A child can have only one claim waiting for each chore. Once it’s approved or declined, they can claim it again.</li></ul>`)}
+        <li>A child can have only one claim waiting for each chore. Once it’s approved or declined, they can claim it again.</li>
+        <li>Tapped a chore by mistake? While it still shows ⏳, the child can tap it again and choose ↩️ to take it back. No PIN is needed, because no stars change.</li></ul>`)}
       ${sec('🎁', 'Rewards shop', `<ul>
         <li>Kids can look at the rewards any time. The progress bar on their screen shows how close they are to the next one.</li>
         <li>When they have enough stars, they tap the reward, then a grown-up enters the PIN and confirms. The stars are taken off.</li>
@@ -890,8 +891,17 @@
     const kid = kidById(view.kidId);
     const t = taskById(taskId);
     if (!kid || !t) return;
-    if (pendingFor(kid.id).some((c) => c.taskId === taskId)) {
-      await confirmDialog({ icon: `${esc(t.icon)}⏳`, title: 'Waiting for a grown-up', text: 'A grown-up needs to check this one.', yes: '👍', no: '', pictures: kid.pictureMode });
+    const waiting = pendingFor(kid.id).find((c) => c.taskId === taskId);
+    if (waiting) {
+      // Kids can take back a claim they tapped by mistake, as long as a grown-up hasn't checked it yet.
+      const keep = await confirmDialog({ icon: `${esc(t.icon)}⏳`, title: 'Waiting for a grown-up', text: 'Tapped it by mistake? You can take it back.',
+        yes: '⏳<span class="lbl"> Keep it</span>', no: '↩️<span class="lbl"> Take it back</span>', pictures: kid.pictureMode });
+      if (!keep && state.claims.some((c) => c.id === waiting.id)) {
+        state.claims = state.claims.filter((c) => c.id !== waiting.id);
+        save();
+        render();
+        toast('↩️');
+      }
       return;
     }
     const yes = await confirmDialog({ icon: esc(t.icon), title: `Did you do “${esc(t.title)}”?`, text: starsHtml(t.points), yes: '👍 Yes!', no: '✖️', pictures: kid.pictureMode });
