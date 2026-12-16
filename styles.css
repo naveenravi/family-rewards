@@ -280,7 +280,30 @@ body.modal-open { overflow: hidden; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes shake { 20%, 60% { transform: translateX(-10px); } 40%, 80% { transform: translateX(10px); } }
 
+
+/* ---------- background scenes ---------- */
+#scene { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; display: none; }
+html.scene-on #scene { display: block; }
+#app { position: relative; z-index: 1; }
+.scene-item { position: absolute; line-height: 1; opacity: 0.95; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.12));
+  animation: scene-pop 0.6s cubic-bezier(.2, 1.5, .4, 1) var(--pop) both, scene-float 6s ease-in-out var(--d) infinite alternate; }
+@keyframes scene-pop { from { transform: scale(0); opacity: 0; } to { transform: scale(1); opacity: 0.95; } }
+@keyframes scene-float { from { translate: 0 0; } to { translate: 0 -14px; } }
+/* Keep words that sit straight on the scene easy to read. */
+html.scene-on .brand,
+html.scene-on .goal-reward,
+html.scene-on .week-total,
+html.scene-on .empty { background: rgba(255, 255, 255, 0.92); border-radius: 20px; box-shadow: var(--shadow); }
+html.scene-on .brand { padding: 8px 16px; }
+html.scene-on .goal-reward { padding: 6px 14px 6px 8px; }
+html.scene-on .week-total { padding: 10px 16px; max-width: 520px; margin-left: auto; margin-right: auto; }
+html.scene-on .empty { padding: 20px 24px; }
+html.scene-on .group-title { display: inline-flex; align-items: center; gap: 4px; background: rgba(255, 255, 255, 0.92); border-radius: 999px; padding: 4px 16px 4px 10px; box-shadow: var(--shadow); }
+html.scene-on .kid-tab { background: rgba(255, 255, 255, 0.92); }
+html.scene-on .kid-tab.active { background: var(--kid); }
+
 @media (prefers-reduced-motion: reduce) {
+  .scene-item { animation: none; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
   .burst { animation: none; transform: translate(-50%, -50%) scale(1); }
 }

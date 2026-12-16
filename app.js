@@ -5,7 +5,7 @@
   'use strict';
 
   // ---------- constants ----------
-  const APP_VERSION = '1.0.2';
+  const APP_VERSION = '1.0.3';
   const STORE_KEY = 'familyRewards.v1';
   const LOCK_KEY = 'familyRewards.pinLock';
   const APP_ID = 'family-rewards';
@@ -227,6 +227,39 @@
       </section>`;
   }
 
+
+  // ---------- background scenes (a new one each time the app is opened) ----------
+  const SCENES = [
+    { id: 'sky', bg: 'linear-gradient(180deg, #4fc3ff 0%, #9fe0ff 55%, #e6f8ff 100%)',
+      items: [['☀️', 4, 6, 110], ['☁️', 78, 4, 120], ['☁️', 40, 14, 80], ['🎈', 90, 42, 72], ['🐦', 3, 46, 56], ['☁️', 60, 70, 110], ['🪁', 6, 80, 76], ['🎈', 82, 84, 60]] },
+    { id: 'sea', bg: 'linear-gradient(180deg, #4dd0e1 0%, #1e9bd7 55%, #1565c0 100%)',
+      items: [['🐠', 5, 10, 78], ['🫧', 88, 6, 60], ['🐟', 82, 30, 70], ['🐙', 3, 48, 84], ['🫧', 50, 12, 44], ['🐢', 88, 62, 84], ['🐚', 8, 86, 60], ['🦀', 46, 88, 64], ['🐳', 70, 84, 96]] },
+    { id: 'space', bg: 'radial-gradient(circle at 20% 15%, #6a4fd6 0%, transparent 45%), linear-gradient(180deg, #2a1d6e 0%, #141a4a 60%, #0c1233 100%)',
+      items: [['🪐', 4, 8, 96], ['⭐', 50, 6, 40], ['🌙', 86, 6, 84], ['✨', 92, 34, 50], ['🚀', 3, 48, 80], ['⭐', 30, 60, 34], ['☄️', 86, 60, 70], ['👽', 8, 84, 66], ['🌟', 60, 86, 56], ['✨', 40, 30, 36]] },
+    { id: 'jungle', bg: 'linear-gradient(180deg, #a8e66f 0%, #5cc35f 55%, #2e9b57 100%)',
+      items: [['🌴', 2, 6, 110], ['🦜', 86, 8, 76], ['🌿', 44, 4, 60], ['🐒', 90, 40, 80], ['🌺', 4, 50, 62], ['🦁', 82, 80, 86], ['🐘', 6, 80, 90], ['🍌', 50, 88, 56], ['🌿', 64, 62, 60]] },
+    { id: 'rainbow', bg: 'linear-gradient(160deg, #ffd1e8 0%, #fff1a8 35%, #c8f5c8 65%, #bfe6ff 100%)',
+      items: [['🌈', 3, 6, 110], ['🦄', 84, 8, 86], ['💖', 46, 10, 44], ['⭐', 92, 42, 52], ['🌸', 4, 52, 60], ['🍭', 84, 78, 72], ['🌟', 10, 84, 60], ['🎀', 50, 88, 56]] },
+    { id: 'farm', bg: 'linear-gradient(180deg, #8fd6ff 0%, #cfefff 45%, #a6e07a 46%, #6fc24f 100%)',
+      items: [['☀️', 86, 4, 96], ['☁️', 30, 8, 80], ['🐔', 4, 10, 64], ['🌻', 90, 44, 70], ['🐄', 4, 60, 90], ['🚜', 76, 76, 90], ['🐑', 40, 82, 72], ['🐷', 10, 86, 68]] },
+  ];
+  const SCENE_KEY = 'familyRewards.scene';
+  let sceneShownAt = 0;
+  function pickScene() {
+    let last = null;
+    try { last = localStorage.getItem(SCENE_KEY); } catch (e) { /* private mode */ }
+    const options = SCENES.filter((sc) => sc.id !== last);
+    const scene = options[Math.floor(Math.random() * options.length)];
+    try { localStorage.setItem(SCENE_KEY, scene.id); } catch (e) { /* ignore */ }
+    const el = $('#scene');
+    if (!el) return;
+    el.dataset.scene = scene.id;
+    el.style.background = scene.bg;
+    el.innerHTML = scene.items.map(([icon, x, y, size], i) =>
+      `<span class="scene-item" style="left:${x}%;top:${y}%;font-size:${size}px;--d:${(i * 0.7).toFixed(1)}s;--pop:${(i * 0.06).toFixed(2)}s">${icon}</span>`).join('');
+    sceneShownAt = Date.now();
+  }
+
   function render() {
     const app = $('#app');
     document.body.className = `screen-${view.screen}` + ($('#modal-root').children.length ? ' modal-open' : '');
@@ -241,6 +274,8 @@
       document.body.className = 'screen-home' + ($('#modal-root').children.length ? ' modal-open' : '');
       app.innerHTML = renderHome();
     }
+    // Kids' screens get the colourful scene; grown-up mode and setup keep the calm background.
+    document.documentElement.classList.toggle('scene-on', !!state.pin && (view.screen === 'home' || view.screen === 'kid'));
   }
 
   function renderWelcome() {
@@ -1324,8 +1359,15 @@
   });
 
   ['pointerdown', 'keydown', 'input'].forEach((t) => document.addEventListener(t, bumpIdle, { passive: true }));
+  let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && parentUnlocked) lockParent();
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+      if (parentUnlocked) lockParent();
+    } else if (hiddenAt && Date.now() - hiddenAt > 60000) {
+      // On iPad a home-screen app is usually resumed, not reloaded, so count a return after a minute away as a new open.
+      pickScene();
+    }
   });
   // Re-render at midnight-ish so streaks and "today" stay right if the app is left open.
   setInterval(() => { if (!document.querySelector('.modal') && view.screen !== 'parent') render(); }, 5 * 60000);
@@ -1347,6 +1389,7 @@
     });
   }
 
+  pickScene();
   render();
   window.__familyRewards = { version: APP_VERSION }; // handy for checking the loaded version
 })();

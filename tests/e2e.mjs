@@ -55,6 +55,18 @@ check('all visible buttons at least 60px (parent)', small.length === 0, small.jo
 
 await page.click('[data-action="lockParent"]');
 check('home shows 2 kid tiles', (await page.locator('.kid-tile').count()) === 2);
+// Colourful scene on the kids' screens
+const sceneA = await page.$eval('#scene', (el) => el.dataset.scene);
+check('home shows a colourful scene', !!sceneA && (await page.evaluate(() => document.documentElement.classList.contains('scene-on'))) && (await page.locator('#scene .scene-item').count()) >= 6, sceneA);
+await page.reload();
+await page.waitForSelector('.kid-tile');
+const sceneB = await page.$eval('#scene', (el) => el.dataset.scene);
+check('a different scene after reopening', sceneB && sceneB !== sceneA, `${sceneA} then ${sceneB}`);
+await page.click('[data-action="openParent"]');
+await pin('1234');
+await page.waitForSelector('[data-action="lockParent"]');
+check('grown-up mode keeps the calm background', !(await page.evaluate(() => document.documentElement.classList.contains('scene-on'))));
+await page.click('[data-action="lockParent"]');
 await page.screenshot({ path: `${SHOTS}/04-home.png` });
 
 // Kid claims a chore

@@ -8,6 +8,7 @@ A bright, offline-first chores and rewards app for kids that installs on a home 
 - **Parent mode** (PIN) to add kids, chores, good behaviours and rewards, approve claims, add or take off stars, and see a weekly history.
 - **Backup**: export to `family-rewards-backup-YYYY-MM-DD.json` and import it again, with a reminder after 7 days.
 - **Help for grown-ups**: Settings → "How to use Family Rewards" opens a cheat sheet inside the app, so it works offline too.
+- **A new scene each open**: the kids' screens show a colourful sky, sea, space, jungle, rainbow or farm scene, never the same one twice in a row. Grown-up mode keeps a calm background.
 
 Nothing is sold and nothing costs money: rewards are things the family agrees on, and swapping stars for a reward always needs the PIN.
 
