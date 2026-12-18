@@ -5,7 +5,7 @@
   'use strict';
 
   // ---------- constants ----------
-  const APP_VERSION = '1.0.4';
+  const APP_VERSION = '1.0.5';
   const STORE_KEY = 'familyRewards.v1';
   const LOCK_KEY = 'familyRewards.pinLock';
   const APP_ID = 'family-rewards';
@@ -229,19 +229,36 @@
 
 
   // ---------- background scenes (a new one each time the app is opened) ----------
+  // Each item: [picture, x %, y %, size px, travel, move, seconds]
+  //   travel (the whole picture moves): '' stays put, 'left' / 'right' glides across, 'up' floats up, 'fly' crosses
+  //   diagonally upwards, 'shoot' streaks down from the top right now and then.
+  //   move (the picture itself): bob, wobble, spin, sway, hop, twinkle, scuttle, flap.
+  // Pictures that travel left face left on iPad and Android (fish, birds, the tractor), so they swim and drive forwards.
   const SCENES = [
     { id: 'sky', bg: 'linear-gradient(180deg, #4fc3ff 0%, #9fe0ff 55%, #e6f8ff 100%)',
-      items: [['☀️', 4, 6, 110], ['☁️', 78, 4, 120], ['☁️', 40, 14, 80], ['🎈', 90, 42, 72], ['🐦', 3, 46, 56], ['☁️', 60, 70, 110], ['🪁', 6, 80, 76], ['🎈', 82, 84, 60]] },
+      items: [['☀️', 4, 5, 110, '', 'spin', 60], ['☁️', 0, 4, 120, 'right', 'bob', 70], ['☁️', 0, 18, 80, 'right', 'bob', 50], ['☁️', 0, 66, 110, 'right', 'bob', 85],
+        ['🐦', 0, 30, 52, 'left', 'flap', 24], ['🐦', 0, 50, 40, 'left', 'flap', 31], ['🎈', 88, 0, 64, 'up', 'wobble', 19], ['🎈', 8, 0, 52, 'up', 'wobble', 26],
+        ['🎈', 55, 0, 44, 'up', 'wobble', 23], ['🪁', 6, 78, 76, '', 'sway', 5]] },
     { id: 'sea', bg: 'linear-gradient(180deg, #4dd0e1 0%, #1e9bd7 55%, #1565c0 100%)',
-      items: [['🐠', 5, 10, 78], ['🫧', 88, 6, 60], ['🐟', 82, 30, 70], ['🐙', 3, 48, 84], ['🫧', 50, 12, 44], ['🐢', 88, 62, 84], ['🐚', 8, 86, 60], ['🦀', 46, 88, 64], ['🐳', 70, 84, 96]] },
+      items: [['🐠', 0, 10, 70, 'left', 'wobble', 26], ['🐟', 0, 36, 58, 'left', 'wobble', 19], ['🐳', 0, 76, 100, 'left', 'bob', 48], ['🐢', 0, 58, 72, 'left', 'bob', 40],
+        ['🐙', 3, 46, 84, '', 'sway', 4], ['🐚', 8, 88, 56, '', 'bob', 7], ['🦀', 46, 88, 60, '', 'scuttle', 5],
+        ['🫧', 12, 0, 30, 'up', 'wobble', 12], ['🫧', 34, 0, 22, 'up', 'wobble', 9], ['🫧', 62, 0, 40, 'up', 'wobble', 15], ['🫧', 90, 0, 28, 'up', 'wobble', 11]] },
     { id: 'space', bg: 'radial-gradient(circle at 20% 15%, #6a4fd6 0%, transparent 45%), linear-gradient(180deg, #2a1d6e 0%, #141a4a 60%, #0c1233 100%)',
-      items: [['🪐', 4, 8, 96], ['⭐', 50, 6, 40], ['🌙', 86, 6, 84], ['✨', 92, 34, 50], ['🚀', 3, 48, 80], ['⭐', 30, 60, 34], ['☄️', 86, 60, 70], ['👽', 8, 84, 66], ['🌟', 60, 86, 56], ['✨', 40, 30, 36]] },
+      items: [['🪐', 4, 8, 96, '', 'spin', 40], ['🌙', 86, 6, 84, '', 'bob', 7], ['👽', 8, 84, 66, '', 'hop', 4], ['🚀', 0, 0, 72, 'fly', 'bob', 18], ['☄️', 0, 0, 64, 'shoot', '', 11],
+        ['⭐', 50, 6, 36, '', 'twinkle', 3], ['✨', 92, 34, 46, '', 'twinkle', 2.6], ['⭐', 30, 58, 30, '', 'twinkle', 3.4], ['🌟', 62, 84, 52, '', 'twinkle', 2.8],
+        ['✨', 40, 28, 34, '', 'twinkle', 3.1], ['⭐', 76, 50, 28, '', 'twinkle', 2.3], ['✨', 18, 30, 30, '', 'twinkle', 3.7]] },
     { id: 'jungle', bg: 'linear-gradient(180deg, #a8e66f 0%, #5cc35f 55%, #2e9b57 100%)',
-      items: [['🌴', 2, 6, 110], ['🦜', 86, 8, 76], ['🌿', 44, 4, 60], ['🐒', 90, 40, 80], ['🌺', 4, 50, 62], ['🦁', 82, 80, 86], ['🐘', 6, 80, 90], ['🍌', 50, 88, 56], ['🌿', 64, 62, 60]] },
+      items: [['🌴', 2, 6, 110, '', 'sway', 6], ['🦜', 0, 16, 60, 'left', 'flap', 22], ['🐒', 90, 40, 80, '', 'hop', 3.5], ['🌺', 4, 50, 62, '', 'sway', 4.5],
+        ['🦁', 82, 80, 86, '', 'bob', 6], ['🐘', 6, 80, 90, '', 'bob', 8], ['🍌', 50, 88, 56, '', 'wobble', 4], ['🌿', 64, 62, 60, '', 'sway', 5],
+        ['🦋', 0, 34, 40, 'right', 'flap', 30], ['🦋', 0, 70, 34, 'left', 'flap', 36]] },
     { id: 'rainbow', bg: 'linear-gradient(160deg, #ffd1e8 0%, #fff1a8 35%, #c8f5c8 65%, #bfe6ff 100%)',
-      items: [['🌈', 3, 6, 110], ['🦄', 84, 8, 86], ['💖', 46, 10, 44], ['⭐', 92, 42, 52], ['🌸', 4, 52, 60], ['🍭', 84, 78, 72], ['🌟', 10, 84, 60], ['🎀', 50, 88, 56]] },
+      items: [['🌈', 3, 6, 110, '', 'bob', 6], ['🦄', 84, 8, 86, '', 'hop', 3.2], ['🌸', 4, 52, 60, '', 'spin', 20], ['🍭', 84, 78, 72, '', 'wobble', 4],
+        ['🎀', 50, 88, 56, '', 'sway', 4], ['💖', 20, 0, 34, 'up', 'wobble', 16], ['💖', 66, 0, 28, 'up', 'wobble', 21],
+        ['✨', 46, 10, 40, '', 'twinkle', 2.8], ['⭐', 92, 42, 46, '', 'twinkle', 3.3], ['🌟', 10, 84, 54, '', 'twinkle', 2.5], ['✨', 70, 56, 34, '', 'twinkle', 3.6]] },
     { id: 'farm', bg: 'linear-gradient(180deg, #8fd6ff 0%, #cfefff 45%, #a6e07a 46%, #6fc24f 100%)',
-      items: [['☀️', 86, 4, 96], ['☁️', 30, 8, 80], ['🐔', 4, 10, 64], ['🌻', 90, 44, 70], ['🐄', 4, 60, 90], ['🚜', 76, 76, 90], ['🐑', 40, 82, 72], ['🐷', 10, 86, 68]] },
+      items: [['☀️', 86, 4, 96, '', 'spin', 60], ['☁️', 0, 8, 80, 'right', 'bob', 60], ['☁️', 0, 24, 60, 'right', 'bob', 75], ['🐔', 4, 12, 64, '', 'hop', 2.8],
+        ['🌻', 90, 44, 70, '', 'sway', 5], ['🐄', 4, 60, 90, '', 'bob', 7], ['🚜', 0, 76, 84, 'left', 'scuttle', 42], ['🐑', 40, 84, 70, '', 'hop', 3.6],
+        ['🐷', 10, 88, 64, '', 'wobble', 4], ['🦋', 0, 40, 36, 'right', 'flap', 28], ['🐝', 0, 54, 30, 'left', 'flap', 20]] },
   ];
   const SCENE_KEY = 'familyRewards.scene';
   let sceneShownAt = 0;
@@ -255,8 +272,15 @@
     if (!el) return;
     el.dataset.scene = scene.id;
     el.style.background = scene.bg;
-    el.innerHTML = scene.items.map(([icon, x, y, size], i) =>
-      `<span class="scene-item" style="left:${x}%;top:${y}%;font-size:${size}px;--d:${(i * 0.7).toFixed(1)}s;--pop:${(i * 0.06).toFixed(2)}s">${icon}</span>`).join('');
+    el.innerHTML = scene.items.map(([icon, x, y, size, travel, move, secs], i) => {
+      // A little randomness so the same scene never looks quite the same twice.
+      const dur = (secs * (0.85 + Math.random() * 0.3)).toFixed(1);
+      // Travellers start part-way along their path, so the screen is never empty at the start.
+      const lag = travel ? (-Math.random() * dur).toFixed(1) : (-Math.random() * 4).toFixed(1);
+      const rest = Math.round(12 + Math.random() * 70); // where a traveller sits still if the device asks for less motion
+      const style = `left:${x}%;top:${y}%;font-size:${size}px;--dur:${dur}s;--lag:${lag}s;--pop:${(i * 0.05).toFixed(2)}s;--rest:${rest}%`;
+      return `<span class="scene-item${travel ? ` go-${travel}` : ''}" style="${style}"><span class="si${move ? ` mv-${move}` : ''}">${icon}</span></span>`;
+    }).join('');
     sceneShownAt = Date.now();
   }
 

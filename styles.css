@@ -286,9 +286,47 @@ body.modal-open { overflow: hidden; }
 html.scene-on #scene { display: block; }
 #app { position: relative; z-index: 1; }
 .scene-item { position: absolute; line-height: 1; opacity: 0.95; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.12));
-  animation: scene-pop 0.6s cubic-bezier(.2, 1.5, .4, 1) var(--pop) both, scene-float 6s ease-in-out var(--d) infinite alternate; }
-@keyframes scene-pop { from { transform: scale(0); opacity: 0; } to { transform: scale(1); opacity: 0.95; } }
-@keyframes scene-float { from { translate: 0 0; } to { translate: 0 -14px; } }
+  animation: scene-pop 0.6s cubic-bezier(.2, 1.5, .4, 1) var(--pop) both; will-change: translate; }
+.si { display: inline-block; will-change: transform; }
+@keyframes scene-pop { from { scale: 0; opacity: 0; } to { scale: 1; opacity: 0.95; } }
+
+/* Travel: the whole picture moves across the screen and loops. Only transform and opacity animate, which phones handle cheaply. */
+.go-left, .go-right, .go-up, .go-fly, .go-shoot { animation: scene-pop 0.6s cubic-bezier(.2, 1.5, .4, 1) var(--pop) both, var(--go) var(--dur) linear var(--lag) infinite; }
+.go-left { left: 0 !important; --go: go-left; }
+.go-right { left: 0 !important; --go: go-right; }
+.go-up { top: 0 !important; --go: go-up; }
+.go-fly { left: 0 !important; top: 0 !important; --go: go-fly; }
+.go-shoot { left: 0 !important; top: 0 !important; --go: go-shoot; }
+@keyframes go-left { from { translate: 100vw 0; } to { translate: -110% 0; } }
+@keyframes go-right { from { translate: -110% 0; } to { translate: 100vw 0; } }
+@keyframes go-up { from { translate: 0 100vh; } to { translate: 0 -110%; } }
+@keyframes go-fly { from { translate: -15vw 100vh; } to { translate: 105vw -20vh; } }
+@keyframes go-shoot { 0% { translate: 100vw -10vh; opacity: 0; } 4% { opacity: 1; } 22% { translate: -20vw 60vh; opacity: 1; } 23%, 100% { translate: -20vw 60vh; opacity: 0; } }
+
+/* Moves: what the picture itself does. */
+.mv-bob { animation: mv-bob 6s ease-in-out var(--lag) infinite alternate; }
+.mv-wobble { animation: mv-wobble 2.4s ease-in-out var(--lag) infinite alternate; }
+.mv-flap { animation: mv-flap 0.9s ease-in-out var(--lag) infinite alternate; }
+.mv-spin { animation: mv-spin var(--dur) linear infinite; }
+.mv-sway { animation: mv-sway var(--dur) ease-in-out var(--lag) infinite alternate; transform-origin: 50% 100%; }
+.mv-hop { animation: mv-hop var(--dur) ease-out var(--lag) infinite; transform-origin: 50% 100%; }
+.mv-twinkle { animation: mv-twinkle var(--dur) ease-in-out var(--lag) infinite; }
+.mv-scuttle { animation: mv-scuttle 3s ease-in-out var(--lag) infinite alternate; }
+@keyframes mv-bob { from { transform: translateY(0); } to { transform: translateY(-14px); } }
+@keyframes mv-wobble { from { transform: rotate(-8deg) translateY(0); } to { transform: rotate(8deg) translateY(-6px); } }
+@keyframes mv-flap { from { transform: translateY(0) scaleY(1); } to { transform: translateY(-8px) scaleY(0.85); } }
+@keyframes mv-spin { to { transform: rotate(360deg); } }
+@keyframes mv-sway { from { transform: rotate(-7deg); } to { transform: rotate(7deg); } }
+@keyframes mv-hop { 0%, 60%, 100% { transform: translateY(0) scale(1, 1); } 66% { transform: translateY(0) scale(1.08, 0.9); } 78% { transform: translateY(-28px) scale(0.95, 1.06); } 90% { transform: translateY(0) scale(1.05, 0.95); } }
+@keyframes mv-twinkle { 0%, 100% { transform: scale(0.75); opacity: 0.5; } 50% { transform: scale(1.1); opacity: 1; } }
+@keyframes mv-scuttle { from { transform: translateX(-12px) rotate(-3deg); } to { transform: translateX(12px) rotate(3deg); } }
+/* No moving pictures for anyone who has asked their device to reduce motion: they get the still scene. */
+@media (prefers-reduced-motion: reduce) {
+  .scene-item, .si { animation: none !important; }
+  .go-left, .go-right { left: var(--rest) !important; }
+  .go-up { top: var(--rest) !important; }
+  .go-fly, .go-shoot { display: none; }
+}
 /* Keep words that sit straight on the scene easy to read. */
 html.scene-on .brand,
 html.scene-on .goal-reward,
@@ -303,7 +341,6 @@ html.scene-on .kid-tab { background: rgba(255, 255, 255, 0.92); }
 html.scene-on .kid-tab.active { background: var(--kid); }
 
 @media (prefers-reduced-motion: reduce) {
-  .scene-item { animation: none; }
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition: none !important; }
   .burst { animation: none; transform: translate(-50%, -50%) scale(1); }
 }

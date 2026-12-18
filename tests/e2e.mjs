@@ -58,6 +58,7 @@ check('home shows 2 kid tiles', (await page.locator('.kid-tile').count()) === 2)
 // Colourful scene on the kids' screens
 const sceneA = await page.$eval('#scene', (el) => el.dataset.scene);
 check('home shows a colourful scene', !!sceneA && (await page.evaluate(() => document.documentElement.classList.contains('scene-on'))) && (await page.locator('#scene .scene-item').count()) >= 6, sceneA);
+check('scene pictures are moving', (await page.evaluate(() => document.getAnimations().filter((x) => x.playState === 'running' && x.effect && x.effect.target && x.effect.target.closest && x.effect.target.closest('#scene')).length)) >= 8);
 await page.reload();
 await page.waitForSelector('.kid-tile');
 const sceneB = await page.$eval('#scene', (el) => el.dataset.scene);
