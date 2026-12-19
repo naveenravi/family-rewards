@@ -9,6 +9,7 @@ A bright, offline-first chores and rewards app for kids that installs on a home 
 - **Backup**: export to `family-rewards-backup-YYYY-MM-DD.json` and import it again, with a reminder after 7 days.
 - **Help for grown-ups**: Settings → "How to use Family Rewards" opens a cheat sheet inside the app, so it works offline too.
 - **A new animated scene each open**: the kids' screens show a sky, sea, space, jungle, rainbow or farm scene, never the same one twice in a row, with fish swimming, clouds drifting, balloons and bubbles floating up and stars twinkling. Devices set to reduce motion get the still scene. Grown-up mode keeps a calm background.
+- **3D pictures**: built-in pictures use Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) 3D artwork (MIT licence, see `pics/LICENSE.txt`), so they look the same on iPad and Android. Each scene also has a drawn landscape behind it.
 
 Nothing is sold and nothing costs money: rewards are things the family agrees on, and swapping stars for a reward always needs the PIN.
 

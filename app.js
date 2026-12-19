@@ -5,7 +5,7 @@
   'use strict';
 
   // ---------- constants ----------
-  const APP_VERSION = '1.0.5';
+  const APP_VERSION = '1.1.0';
   const STORE_KEY = 'familyRewards.v1';
   const LOCK_KEY = 'familyRewards.pinLock';
   const APP_ID = 'family-rewards';
@@ -32,6 +32,11 @@
   const pad = (n) => String(n).padStart(2, '0');
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const clampInt = (v, min, max) => Math.min(max, Math.max(min, Math.round(Number(v) || 0)));
+  // 3D pictures (Microsoft Fluent Emoji, MIT licence) for the app's built-in emoji. Anything else, such as an emoji a
+  // grown-up typed themselves, is shown as the device's own emoji.
+  const PICS = new Set('1f305 1f308 1f319 1f31f 1f333 1f334 1f338 1f33a 1f33b 1f33f 1f34c 1f34e 1f355 1f366 1f36a 1f36d 1f37d 1f380 1f381 1f388 1f389 1f392 1f3a8 1f3aa 1f3ac 1f3ae 1f3b9 1f3c6 1f3ca 1f404 1f411 1f412 1f414 1f415 1f418 1f419 1f41a 1f41d 1f41f 1f420 1f422 1f426 1f427 1f428 1f42c 1f42f 1f430 1f431 1f433 1f435 1f436 1f437 1f438 1f43b 1f43c 1f442 1f455 1f45f 1f47d 1f496 1f49b 1f4a7 1f4d6 1f4da 1f4fa 1f5d1 1f60a 1f634 1f64f 1f680 1f697 1f69c 1f6b2 1f6bf 1f6c1 1f6cf 1f6dd 1f91d 1f95b 1f966 1f980 1f981 1f984 1f98a 1f98b 1f996 1f99c 1f9c1 1f9e9 1f9f8 1f9f9 1f9fa 1f9fc 1f9fd 1fa81 1fa90 1faa5 1fab4 1fae7 23f0 2600 2601 2604 26bd 270f 2728 2b50'.split(' '));
+  const picKey = (e) => [...String(e || '').replace(/\uFE0F/g, '')].map((c) => c.codePointAt(0).toString(16)).join('-');
+  const pic = (e) => (PICS.has(picKey(e)) ? `<img class="emo" src="pics/${picKey(e)}.webp" alt="${esc(e)}" draggable="false">` : esc(e));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const isStr = (v, max = 200) => typeof v === 'string' && v.length <= max;
   const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -222,7 +227,7 @@
     return `
       <section class="goal ${nr.all ? 'goal-full' : ''}" aria-label="Progress to next reward">
         <div class="goal-bar"><div class="goal-fill" style="width:${pct}%"></div><span class="goal-text">⭐ ${nr.have} / ${nr.reward.cost}</span></div>
-        <div class="goal-reward"><span class="goal-icon">${esc(nr.reward.icon)}</span>
+        <div class="goal-reward"><span class="goal-icon">${pic(nr.reward.icon)}</span>
           <span class="lbl">${nr.all ? 'You can pick a reward!' : `${need} more for ${esc(nr.reward.title)}`}</span></div>
       </section>`;
   }
@@ -243,7 +248,7 @@
       items: [['🐠', 0, 10, 70, 'left', 'wobble', 26], ['🐟', 0, 36, 58, 'left', 'wobble', 19], ['🐳', 0, 76, 100, 'left', 'bob', 48], ['🐢', 0, 58, 72, 'left', 'bob', 40],
         ['🐙', 3, 46, 84, '', 'sway', 4], ['🐚', 8, 88, 56, '', 'bob', 7], ['🦀', 46, 88, 60, '', 'scuttle', 5],
         ['🫧', 12, 0, 30, 'up', 'wobble', 12], ['🫧', 34, 0, 22, 'up', 'wobble', 9], ['🫧', 62, 0, 40, 'up', 'wobble', 15], ['🫧', 90, 0, 28, 'up', 'wobble', 11]] },
-    { id: 'space', bg: 'radial-gradient(circle at 20% 15%, #6a4fd6 0%, transparent 45%), linear-gradient(180deg, #2a1d6e 0%, #141a4a 60%, #0c1233 100%)',
+    { id: 'space', bg: 'radial-gradient(circle, rgba(255,255,255,0.8) 1.2px, transparent 1.6px) 0 0 / 90px 90px, radial-gradient(circle, rgba(255,255,255,0.5) 1px, transparent 1.4px) 45px 30px / 130px 110px, radial-gradient(circle at 20% 15%, #6a4fd6 0%, transparent 45%), linear-gradient(180deg, #2a1d6e 0%, #141a4a 60%, #0c1233 100%)',
       items: [['🪐', 4, 8, 96, '', 'spin', 40], ['🌙', 86, 6, 84, '', 'bob', 7], ['👽', 8, 84, 66, '', 'hop', 4], ['🚀', 0, 0, 72, 'fly', 'bob', 18], ['☄️', 0, 0, 64, 'shoot', '', 11],
         ['⭐', 50, 6, 36, '', 'twinkle', 3], ['✨', 92, 34, 46, '', 'twinkle', 2.6], ['⭐', 30, 58, 30, '', 'twinkle', 3.4], ['🌟', 62, 84, 52, '', 'twinkle', 2.8],
         ['✨', 40, 28, 34, '', 'twinkle', 3.1], ['⭐', 76, 50, 28, '', 'twinkle', 2.3], ['✨', 18, 30, 30, '', 'twinkle', 3.7]] },
@@ -260,6 +265,41 @@
         ['🌻', 90, 44, 70, '', 'sway', 5], ['🐄', 4, 60, 90, '', 'bob', 7], ['🚜', 0, 76, 84, 'left', 'scuttle', 42], ['🐑', 40, 84, 70, '', 'hop', 3.6],
         ['🐷', 10, 88, 64, '', 'wobble', 4], ['🦋', 0, 40, 36, 'right', 'flap', 28], ['🐝', 0, 54, 30, 'left', 'flap', 20]] },
   ];
+
+  // Drawn landscapes behind each scene: plain vector shapes, a few KB in all, drawn once per open.
+  const GROUND = (paths) => `<svg class="land land-ground" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true">${paths}</svg>`;
+  const LANDS = {
+    sky: GROUND(`<path d="M0 170 C150 90 320 110 470 160 C620 210 780 120 1000 140 V300 H0Z" fill="#b8ea9a"/>
+      <path d="M0 220 C180 150 360 170 520 215 C680 260 840 180 1000 200 V300 H0Z" fill="#7fd16a"/>
+      <path d="M0 265 C220 225 430 240 620 262 C780 280 900 250 1000 255 V300 H0Z" fill="#5bbf55"/>`),
+    sea: `<svg class="land land-top" viewBox="0 0 1000 400" preserveAspectRatio="none" aria-hidden="true">
+        <polygon points="80,0 190,0 330,400 140,400" fill="#fff" opacity="0.10"/><polygon points="420,0 500,0 640,400 470,400" fill="#fff" opacity="0.08"/>
+        <polygon points="720,0 830,0 960,400 760,400" fill="#fff" opacity="0.10"/></svg>` +
+      GROUND(`<path d="M0 200 C160 170 300 215 470 195 C650 175 820 220 1000 190 V300 H0Z" fill="#f3d9a0"/>
+        <path d="M0 250 C200 225 380 262 560 245 C740 228 880 258 1000 248 V300 H0Z" fill="#e8c27c"/>`) +
+      `<svg class="land weed weed-l" viewBox="0 0 80 220" aria-hidden="true"><path d="M40 220 C10 170 70 130 35 80 C10 45 50 20 40 0" stroke="#2fa36b" stroke-width="14" fill="none" stroke-linecap="round"/>
+        <path d="M58 220 C75 180 45 150 64 110" stroke="#3cc07e" stroke-width="10" fill="none" stroke-linecap="round"/></svg>
+      <svg class="land weed weed-r" viewBox="0 0 80 220" aria-hidden="true"><path d="M40 220 C70 175 12 140 42 92 C64 58 28 30 44 6" stroke="#2fa36b" stroke-width="14" fill="none" stroke-linecap="round"/>
+        <path d="M20 220 C8 185 34 160 18 125" stroke="#3cc07e" stroke-width="10" fill="none" stroke-linecap="round"/></svg>`,
+    space: GROUND(`<ellipse cx="500" cy="330" rx="760" ry="170" fill="#8e7cc3"/><ellipse cx="500" cy="340" rx="740" ry="150" fill="#a493d8"/>
+      <ellipse cx="260" cy="230" rx="60" ry="14" fill="#8573bd"/><ellipse cx="640" cy="250" rx="90" ry="18" fill="#8573bd"/><ellipse cx="840" cy="225" rx="40" ry="10" fill="#8573bd"/>`),
+    jungle: `<svg class="land land-top" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 0 H1000 V40 C900 70 820 30 720 55 C600 85 520 35 400 60 C280 85 180 40 0 70Z" fill="#2e8b4e" opacity="0.85"/>
+        <path d="M150 50 C160 110 130 150 150 200" stroke="#2e7d43" stroke-width="6" fill="none"/><path d="M820 45 C810 100 845 130 828 180" stroke="#2e7d43" stroke-width="6" fill="none"/></svg>` +
+      GROUND(`<path d="M0 190 C60 150 120 160 170 185 C230 140 300 150 350 180 C420 135 500 150 560 182 C630 140 700 150 760 185 C830 140 920 150 1000 175 V300 H0Z" fill="#3fae5c"/>
+        <path d="M0 250 C120 215 260 230 400 250 C560 272 760 225 1000 245 V300 H0Z" fill="#2c8f49"/>`),
+    rainbow: `<svg class="land land-arc" viewBox="0 0 400 200" aria-hidden="true">
+        <g fill="none" stroke-width="16" opacity="0.35"><path d="M20 200 A180 180 0 0 1 380 200" stroke="#ff6b6b"/><path d="M36 200 A164 164 0 0 1 364 200" stroke="#ffa94d"/>
+        <path d="M52 200 A148 148 0 0 1 348 200" stroke="#ffd43b"/><path d="M68 200 A132 132 0 0 1 332 200" stroke="#69db7c"/><path d="M84 200 A116 116 0 0 1 316 200" stroke="#4dabf7"/><path d="M100 200 A100 100 0 0 1 300 200" stroke="#b197fc"/></g></svg>` +
+      GROUND(`<path d="M0 220 C50 170 120 175 160 210 C200 160 280 165 320 205 C370 160 450 165 490 208 C540 165 620 168 660 210 C710 160 790 168 830 205 C880 165 950 170 1000 200 V300 H0Z" fill="#fff" opacity="0.85"/>
+        <path d="M0 262 C120 240 260 250 400 262 C560 276 760 245 1000 258 V300 H0Z" fill="#ffd6ec"/>`),
+    farm: `<svg class="land barn" viewBox="0 0 160 130" aria-hidden="true"><polygon points="10,55 80,8 150,55" fill="#a83232"/><rect x="18" y="52" width="124" height="78" fill="#d64545"/>
+        <rect x="58" y="78" width="44" height="52" fill="#fff4e0"/><path d="M58 78 L102 130 M102 78 L58 130" stroke="#d64545" stroke-width="6"/><rect x="66" y="34" width="28" height="18" fill="#fff4e0"/></svg>` +
+      GROUND(`<path d="M0 140 C200 110 400 125 600 140 C780 152 900 130 1000 135 V300 H0Z" fill="#8fd16b"/>
+        <g stroke="#a0703c" stroke-width="7"><path d="M0 172 H1000"/><path d="M0 196 H1000"/></g>
+        <g fill="#b98146">${Array.from({ length: 21 }, (_, i) => `<rect x="${i * 50 - 4}" y="158" width="9" height="52"/>`).join('')}</g>
+        <path d="M0 230 C220 212 470 228 700 236 C840 241 930 230 1000 232 V300 H0Z" fill="#5fb944"/>`),
+  };
   const SCENE_KEY = 'familyRewards.scene';
   let sceneShownAt = 0;
   function pickScene() {
@@ -272,14 +312,14 @@
     if (!el) return;
     el.dataset.scene = scene.id;
     el.style.background = scene.bg;
-    el.innerHTML = scene.items.map(([icon, x, y, size, travel, move, secs], i) => {
+    el.innerHTML = (LANDS[scene.id] || '') + scene.items.map(([icon, x, y, size, travel, move, secs], i) => {
       // A little randomness so the same scene never looks quite the same twice.
       const dur = (secs * (0.85 + Math.random() * 0.3)).toFixed(1);
       // Travellers start part-way along their path, so the screen is never empty at the start.
       const lag = travel ? (-Math.random() * dur).toFixed(1) : (-Math.random() * 4).toFixed(1);
       const rest = Math.round(12 + Math.random() * 70); // where a traveller sits still if the device asks for less motion
       const style = `left:${x}%;top:${y}%;font-size:${size}px;--dur:${dur}s;--lag:${lag}s;--pop:${(i * 0.05).toFixed(2)}s;--rest:${rest}%`;
-      return `<span class="scene-item${travel ? ` go-${travel}` : ''}" style="${style}"><span class="si${move ? ` mv-${move}` : ''}">${icon}</span></span>`;
+      return `<span class="scene-item${travel ? ` go-${travel}` : ''}" style="${style}"><span class="si${move ? ` mv-${move}` : ''}">${pic(icon)}</span></span>`;
     }).join('');
     sceneShownAt = Date.now();
   }
@@ -324,7 +364,7 @@
       const s = streak(k.id);
       return `
         <button class="kid-tile" style="--kid:${esc(k.color)}" data-action="openKid" data-id="${esc(k.id)}" aria-label="${esc(k.name)}">
-          <span class="kid-avatar">${esc(k.avatar)}</span>
+          <span class="kid-avatar">${pic(k.avatar)}</span>
           <span class="kid-name">${esc(k.name)}</span>
           <span class="kid-meta"><span class="pill">⭐ ${balance(k.id)}</span>${s ? `<span class="pill">🔥 ${s}</span>` : ''}${p ? `<span class="pill pill-wait">⏳ ${p}</span>` : ''}</span>
         </button>`;
@@ -351,7 +391,7 @@
       <div class="kid-view ${pics}" style="--kid:${esc(kid.color)}">
         <header class="topbar kid-top">
           <button class="btn btn-icon" data-action="home" aria-label="Home">🏠</button>
-          <div class="kid-id"><span class="kid-avatar-sm">${esc(kid.avatar)}</span><span class="kid-name-sm lbl">${esc(kid.name)}</span></div>
+          <div class="kid-id"><span class="kid-avatar-sm">${pic(kid.avatar)}</span><span class="kid-name-sm lbl">${esc(kid.name)}</span></div>
           <div class="kid-stats">
             <span class="stat" aria-label="Stars">⭐ <b>${balance(kid.id)}</b></span>
             <span class="stat ${s ? '' : 'stat-dim'}" aria-label="Streak in days">🔥 <b>${s}</b></span>
@@ -379,7 +419,7 @@
     const pendingIds = new Set(pendingFor(kid.id).map((c) => c.taskId));
     const card = (t) => `
       <button class="card task-card ${pendingIds.has(t.id) ? 'is-pending' : ''}" data-action="claim" data-id="${esc(t.id)}" aria-label="${esc(t.title)}, ${t.points} stars">
-        <span class="card-icon">${esc(t.icon)}</span>
+        <span class="card-icon">${pic(t.icon)}</span>
         <span class="card-title lbl">${esc(t.title)}</span>
         ${starsHtml(t.points)}
         ${pendingIds.has(t.id) ? '<span class="badge">⏳</span>' : ''}
@@ -401,7 +441,7 @@
       const pct = Math.min(100, Math.round((bal / r.cost) * 100));
       return `
         <button class="card reward-card ${can ? 'can' : 'cant'}" data-action="reward" data-id="${esc(r.id)}" aria-label="${esc(r.title)}, ${r.cost} stars">
-          <span class="card-icon">${esc(r.icon)}</span>
+          <span class="card-icon">${pic(r.icon)}</span>
           <span class="card-title lbl">${esc(r.title)}</span>
           <span class="price">⭐ ${r.cost}</span>
           ${can ? '<span class="badge badge-ok">✅</span>' : `<span class="mini-bar"><span style="width:${pct}%"></span></span>`}
@@ -468,7 +508,7 @@
     if (!kid || !t) return '';
     return `
       <div class="row">
-        <span class="row-icon">${esc(kid.avatar)}</span><span class="row-icon">${esc(t.icon)}</span>
+        <span class="row-icon">${pic(kid.avatar)}</span><span class="row-icon">${pic(t.icon)}</span>
         <span class="row-main"><b>${esc(t.title)}</b><small>${esc(kid.name)} · ${fmtDate(c.ts, { weekday: 'short', day: 'numeric', month: 'short' })} ${fmtTime(c.ts)}</small></span>
         <span class="row-pts">+${t.points}</span>
         <button class="btn btn-ok" data-action="approve" data-id="${esc(c.id)}" aria-label="Approve">✅</button>
@@ -500,7 +540,7 @@
   function renderParentKids() {
     const rows = state.kids.map((k) => `
       <div class="row" style="--kid:${esc(k.color)}">
-        <span class="row-icon kid-dot">${esc(k.avatar)}</span>
+        <span class="row-icon kid-dot">${pic(k.avatar)}</span>
         <span class="row-main"><b>${esc(k.name)}</b><small>⭐ ${balance(k.id)} · ${k.pictureMode ? 'Pictures only' : 'Pictures and words'}</small></span>
         <button class="btn btn-soft" data-action="editKid" data-id="${esc(k.id)}">Edit</button>
       </div>`).join('');
@@ -513,7 +553,7 @@
     const section = (kind, title) => {
       const list = state.tasks.filter((t) => t.kind === kind);
       return `<h3 class="ph">${title}</h3><div class="list">${list.map((t) => `
-        <div class="row"><span class="row-icon">${esc(t.icon)}</span>
+        <div class="row"><span class="row-icon">${pic(t.icon)}</span>
           <span class="row-main"><b>${esc(t.title)}</b><small>${kidScope(t)}</small></span>
           <span class="row-pts">⭐ ${t.points}</span>
           <button class="btn btn-soft" data-action="editTask" data-id="${esc(t.id)}">Edit</button></div>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
@@ -530,7 +570,7 @@
     return `<h3 class="ph">🎁 Rewards shop</h3>
       <p class="muted">Kids can look at rewards any time. Swapping stars for a reward always needs your PIN. Nothing here costs real money.</p>
       <div class="list">${list.map((r) => `
-        <div class="row"><span class="row-icon">${esc(r.icon)}</span>
+        <div class="row"><span class="row-icon">${pic(r.icon)}</span>
           <span class="row-main"><b>${esc(r.title)}</b><small>${kidScope(r)}</small></span>
           <span class="row-pts">⭐ ${r.cost}</span>
           <button class="btn btn-soft" data-action="editReward" data-id="${esc(r.id)}">Edit</button></div>`).join('') || '<p class="muted">None yet.</p>'}</div>
@@ -543,10 +583,10 @@
     if (!kidById(view.adjustKid)) view.adjustKid = state.kids[0].id;
     const kid = kidById(view.adjustKid);
     const picker = state.kids.map((k) => `
-      <button class="chip ${k.id === kid.id ? 'active' : ''}" style="--kid:${esc(k.color)}" data-action="adjustKid" data-id="${esc(k.id)}">${esc(k.avatar)} ${esc(k.name)}</button>`).join('');
+      <button class="chip ${k.id === kid.id ? 'active' : ''}" style="--kid:${esc(k.color)}" data-action="adjustKid" data-id="${esc(k.id)}">${pic(k.avatar)} ${esc(k.name)}</button>`).join('');
     return `<h3 class="ph">± Add or take off stars</h3>
       <div class="chips">${picker}</div>
-      <p class="big-balance">${esc(kid.avatar)} ⭐ <b data-testid="adjust-balance">${balance(kid.id)}</b></p>
+      <p class="big-balance">${pic(kid.avatar)} ⭐ <b data-testid="adjust-balance">${balance(kid.id)}</b></p>
       <form class="adjust-form" data-form="adjust">
         <label class="field"><span>How many stars</span>
           <span class="stepper"><button type="button" class="btn btn-soft" data-step="-1" aria-label="Less">−</button>
@@ -570,7 +610,7 @@
       const earned = mine.filter((e) => e.type === 'earn').reduce((s, e) => s + e.points, 0);
       const spent = -mine.filter((e) => e.type === 'redeem').reduce((s, e) => s + e.points, 0);
       const adj = mine.filter((e) => e.type === 'adjust').reduce((s, e) => s + e.points, 0);
-      return `<div class="sum-card" style="--kid:${esc(k.color)}"><div class="sum-head">${esc(k.avatar)} ${esc(k.name)}</div>
+      return `<div class="sum-card" style="--kid:${esc(k.color)}"><div class="sum-head">${pic(k.avatar)} ${esc(k.name)}</div>
         <div class="sum-nums"><span>Earned <b>+${earned}</b></span><span>Spent <b>−${spent}</b></span><span>Adjusted <b>${adj > 0 ? '+' : ''}${adj}</b></span></div></div>`;
     }).join('');
     let lastDay = '';
@@ -581,7 +621,7 @@
       lastDay = dk;
       const typeLabel = e.type === 'earn' ? 'Approved' : e.type === 'redeem' ? 'Reward' : (e.points < 0 ? 'Taken off' : 'Bonus');
       return `${head}<div class="row row-hist">
-        <span class="row-icon">${kid ? esc(kid.avatar) : '❔'}</span><span class="row-icon">${esc(e.icon || '⭐')}</span>
+        <span class="row-icon">${kid ? pic(kid.avatar) : '❔'}</span><span class="row-icon">${pic(e.icon || '⭐')}</span>
         <span class="row-main"><b>${esc(e.label || typeLabel)}</b><small>${typeLabel} · ${kid ? esc(kid.name) : 'Removed child'} · ${fmtTime(e.ts)}</small></span>
         <span class="row-pts ${e.points < 0 ? 'neg' : ''}">${e.points > 0 ? '+' : ''}${e.points}</span>
         <button class="btn btn-soft btn-small" data-action="undo" data-id="${esc(e.id)}" aria-label="Undo">↩︎ Undo</button></div>`;
@@ -842,7 +882,7 @@
     const root = $('#confetti-root');
     const burst = document.createElement('div');
     burst.className = 'burst';
-    burst.textContent = icon;
+    burst.innerHTML = pic(icon);
     root.appendChild(burst);
     setTimeout(() => burst.remove(), 1600);
     if (reducedMotion()) return;
@@ -852,7 +892,7 @@
       const p = document.createElement('span');
       const star = i % 6 === 0;
       p.className = star ? 'confetti confetti-star' : 'confetti';
-      if (star) p.textContent = '⭐';
+      if (star) p.innerHTML = pic('⭐');
       else p.style.background = colors[i % colors.length];
       p.style.left = Math.random() * 100 + 'vw';
       p.style.animationDuration = 1.6 + Math.random() * 1.4 + 's';
@@ -888,7 +928,7 @@
       if (!list.length) { wrap.remove(); render(); return; }
       $('.sheet-body', wrap).innerHTML = list.map(claimRow).join('');
     };
-    const wrap = openModal(`<div class="sheet"><h2>${esc(kid.avatar)} ${esc(kid.name)}: check jobs</h2><div class="sheet-body list"></div>
+    const wrap = openModal(`<div class="sheet"><h2>${pic(kid.avatar)} ${esc(kid.name)}: check jobs</h2><div class="sheet-body list"></div>
       <div class="actions"><button class="btn btn-soft" data-m="close">Done</button><button class="btn btn-primary" data-m="all">✅ Approve all</button></div></div>`, { dismissable: false });
     wrap.addEventListener('click', (e) => {
       const b = e.target.closest('[data-action],[data-m]');
@@ -918,7 +958,7 @@
     const waiting = pendingFor(kid.id).find((c) => c.taskId === taskId);
     if (waiting) {
       // Kids can take back a claim they tapped by mistake, as long as a grown-up hasn't checked it yet.
-      const keep = await confirmDialog({ icon: `${esc(t.icon)}⏳`, title: 'Waiting for a grown-up', text: 'Tapped it by mistake? You can take it back.',
+      const keep = await confirmDialog({ icon: `${pic(t.icon)}⏳`, title: 'Waiting for a grown-up', text: 'Tapped it by mistake? You can take it back.',
         yes: '⏳<span class="lbl"> Keep it</span>', no: '↩️<span class="lbl"> Take it back</span>', pictures: kid.pictureMode });
       if (!keep && state.claims.some((c) => c.id === waiting.id)) {
         state.claims = state.claims.filter((c) => c.id !== waiting.id);
@@ -928,7 +968,7 @@
       }
       return;
     }
-    const yes = await confirmDialog({ icon: esc(t.icon), title: `Did you do “${esc(t.title)}”?`, text: starsHtml(t.points), yes: '👍 Yes!', no: '✖️', pictures: kid.pictureMode });
+    const yes = await confirmDialog({ icon: pic(t.icon), title: `Did you do “${esc(t.title)}”?`, text: starsHtml(t.points), yes: '👍 Yes!', no: '✖️', pictures: kid.pictureMode });
     if (!yes) return;
     state.claims.push({ id: uid(), kidId: kid.id, taskId: t.id, ts: Date.now() });
     save();
@@ -943,27 +983,27 @@
     const bal = balance(kid.id);
     if (bal < r.cost) {
       const need = r.cost - bal;
-      await confirmDialog({ icon: esc(r.icon), title: esc(r.title), text: `<span class="need">⭐ ${bal} / ${r.cost}</span><br>${need} more stars to go!`, yes: '👍', no: '', pictures: kid.pictureMode });
+      await confirmDialog({ icon: pic(r.icon), title: esc(r.title), text: `<span class="need">⭐ ${bal} / ${r.cost}</span><br>${need} more stars to go!`, yes: '👍', no: '', pictures: kid.pictureMode });
       return;
     }
-    const want = await confirmDialog({ icon: esc(r.icon), title: `${esc(r.title)} for ⭐ ${r.cost}?`, text: 'Ask a grown-up to unlock it.', yes: '🔒 Grown-up', no: '✖️', pictures: kid.pictureMode });
+    const want = await confirmDialog({ icon: pic(r.icon), title: `${esc(r.title)} for ⭐ ${r.cost}?`, text: 'Ask a grown-up to unlock it.', yes: '🔒 Grown-up', no: '✖️', pictures: kid.pictureMode });
     if (!want) return;
     if (!(await askPin('Unlock a reward'))) return;
-    const sure = await confirmDialog({ icon: esc(r.icon), title: `Swap ⭐ ${r.cost} for ${esc(r.title)}?`, text: `${esc(kid.name)} will have ⭐ ${bal - r.cost} left.`, yes: '✅ Give reward', no: 'Not now' });
+    const sure = await confirmDialog({ icon: pic(r.icon), title: `Swap ⭐ ${r.cost} for ${esc(r.title)}?`, text: `${esc(kid.name)} will have ⭐ ${bal - r.cost} left.`, yes: '✅ Give reward', no: 'Not now' });
     if (!sure) return;
     if (balance(kid.id) < r.cost) return;
     state.ledger.push({ id: uid(), kidId: kid.id, type: 'redeem', points: -r.cost, ts: Date.now(), doneAt: Date.now(), label: r.title, icon: r.icon, refId: r.id });
     save();
     render();
-    celebrate(true, esc(r.icon));
+    celebrate(true, r.icon);
   }
 
   // ---------- forms ----------
   function iconPicker(name, icons, current) {
     const inList = icons.includes(current);
-    return `<div class="icon-preview" data-preview="${name}" aria-live="polite">${esc(current || '⭐')}</div>
+    return `<div class="icon-preview" data-preview="${name}" aria-live="polite">${pic(current || '⭐')}</div>
       <div class="icon-grid">${icons.map((ic) => `
-      <label class="icon-opt"><input type="radio" name="${name}" value="${esc(ic)}" ${inList && ic === current ? 'checked' : ''}><span>${esc(ic)}</span></label>`).join('')}</div>
+      <label class="icon-opt"><input type="radio" name="${name}" value="${esc(ic)}" ${inList && ic === current ? 'checked' : ''}><span>${pic(ic)}</span></label>`).join('')}</div>
       <label class="field"><span>Or type your own emoji</span>
         <input type="text" name="${name}Custom" data-custom-for="${name}" maxlength="40" value="${!inList && current ? esc(current) : ''}"
           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="Tap here, then 😀 or 🌐 on the keyboard">
@@ -972,7 +1012,7 @@
   function kidChecks(item) {
     if (!state.kids.length) return '';
     return `<fieldset class="field"><legend>Who is it for?</legend><div class="chips">${state.kids.map((k) => `
-      <label class="chip chip-check"><input type="checkbox" name="kids" value="${esc(k.id)}" ${!item || !item.kidIds.length || item.kidIds.includes(k.id) ? 'checked' : ''}> ${esc(k.avatar)} ${esc(k.name)}</label>`).join('')}</div></fieldset>`;
+      <label class="chip chip-check"><input type="checkbox" name="kids" value="${esc(k.id)}" ${!item || !item.kidIds.length || item.kidIds.includes(k.id) ? 'checked' : ''}> ${pic(k.avatar)} ${esc(k.name)}</label>`).join('')}</div></fieldset>`;
   }
   function stepper(name, value, min, max, label) {
     return `<label class="field"><span>${label}</span><span class="stepper">
@@ -1013,7 +1053,7 @@
       const box = $(`[data-preview="${name}"]`, form);
       if (!box) return;
       const fd = new FormData(form);
-      box.textContent = pickIcon(fd, name) || '⭐';
+      box.innerHTML = pic(pickIcon(fd, name) || '⭐');
     };
     form.addEventListener('change', (e) => {
       const t = e.target;

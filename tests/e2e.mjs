@@ -55,6 +55,8 @@ check('all visible buttons at least 60px (parent)', small.length === 0, small.jo
 
 await page.click('[data-action="lockParent"]');
 check('home shows 2 kid tiles', (await page.locator('.kid-tile').count()) === 2);
+await page.waitForFunction(() => [...document.querySelectorAll('.kid-tile img.emo')].every((i) => i.complete));
+check('built-in pictures show as 3D pictures', await page.evaluate(() => { const imgs = [...document.querySelectorAll('.kid-tile img.emo, #scene img.emo')]; return imgs.length >= 4 && imgs.every((i) => i.naturalWidth >= 128); }));
 // Colourful scene on the kids' screens
 const sceneA = await page.$eval('#scene', (el) => el.dataset.scene);
 check('home shows a colourful scene', !!sceneA && (await page.evaluate(() => document.documentElement.classList.contains('scene-on'))) && (await page.locator('#scene .scene-item').count()) >= 6, sceneA);
@@ -226,12 +228,12 @@ check('custom emoji saved on child', (await page.locator('.pbody .row').first().
 check('modal-open cleared after save', !(await page.evaluate(() => document.body.classList.contains('modal-open'))));
 await page.locator('[data-action="editKid"][data-id]').first().click();
 check('custom emoji shown when editing again', (await page.inputValue('input[name="avatarCustom"]')) === '🦩');
-await page.locator('.icon-opt', { hasText: '🐼' }).click();
+await page.locator('.icon-opt:has(input[value="🐼"])').click();
 check('tapping grid clears custom box', (await page.inputValue('input[name="avatarCustom"]')) === '');
-check('preview follows grid', (await page.locator('[data-preview="avatar"]').innerText()) === '🐼');
+check('preview follows grid', (await page.locator('[data-preview="avatar"] img.emo').getAttribute('alt')) === '🐼');
 await page.fill('input[name="name"]', 'Kid A2');
 await page.click('form.sheet button[type=submit]');
-const row1 = await page.locator('.pbody .row').first().innerText();
+const row1 = await page.locator('.pbody .row').first().evaluate((el) => el.innerText + [...el.querySelectorAll('img.emo')].map((i) => i.alt).join(''));
 check('grid pick and name edit saved', row1.includes('🐼') && row1.includes('Kid A2'), row1);
 await page.locator('[data-action="editKid"][data-id]').first().click();
 await page.fill('input[name="avatarCustom"]', '👨‍👩‍👧 extra');
@@ -246,7 +248,7 @@ check('custom emoji saved on chore', (await page.locator('.pbody .row').first().
 await page.click('[data-tab="kids"]');
 await page.locator('[data-action="editKid"][data-id]').first().click();
 await page.locator('.color-opt').nth(5).click();
-await page.locator('.icon-opt', { hasText: '🐼' }).click();
+await page.locator('.icon-opt:has(input[value="🐼"])').click();
 await page.click('form.sheet button[type=submit]');
 check('colour change saved', (await page.evaluate(() => JSON.parse(localStorage.getItem('familyRewards.v1')).kids[0].color)) === '#339af0');
 await page.screenshot({ path: `${SHOTS}/16-kids-after-edit.png` });

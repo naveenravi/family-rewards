@@ -23,6 +23,8 @@
 }
 
 * { box-sizing: border-box; }
+/* 3D pictures sit in text like an emoji and take its size from the font size. */
+.emo { width: 1em; height: 1em; vertical-align: -0.12em; object-fit: contain; pointer-events: none; -webkit-user-drag: none; -webkit-touch-callout: none; user-select: none; }
 html, body { margin: 0; min-height: 100%; }
 body {
   background: linear-gradient(160deg, var(--bg) 0%, var(--bg2) 100%) fixed;
@@ -286,12 +288,20 @@ body.modal-open { overflow: hidden; }
 html.scene-on #scene { display: block; }
 #app { position: relative; z-index: 1; }
 .scene-item { position: absolute; line-height: 1; opacity: 0.95; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.12));
-  animation: scene-pop 0.6s cubic-bezier(.2, 1.5, .4, 1) var(--pop) both; will-change: translate; }
-.si { display: inline-block; will-change: transform; }
-@keyframes scene-pop { from { scale: 0; opacity: 0; } to { scale: 1; opacity: 0.95; } }
+  animation: scene-pop 0.6s ease-out var(--pop) both; }
+.si { display: inline-block; }
+@keyframes scene-pop { from { opacity: 0; } to { opacity: 0.95; } }
 
+.land { position: absolute; pointer-events: none; }
+.land-ground { left: 0; bottom: 0; width: 100%; height: clamp(150px, 30vh, 300px); }
+.land-top { left: 0; top: 0; width: 100%; height: clamp(120px, 26vh, 260px); }
+.land-arc { left: 50%; top: 14%; width: min(90vw, 900px); translate: -50% 0; }
+.barn { right: 30%; bottom: 53%; width: clamp(90px, 12vw, 150px); }
+.weed { bottom: 4vh; width: clamp(40px, 5vw, 70px); transform-origin: 50% 100%; animation: mv-sway 5s ease-in-out infinite alternate; }
+.weed-l { left: 22%; }
+.weed-r { right: 18%; animation-duration: 6.5s; }
 /* Travel: the whole picture moves across the screen and loops. Only transform and opacity animate, which phones handle cheaply. */
-.go-left, .go-right, .go-up, .go-fly, .go-shoot { animation: scene-pop 0.6s cubic-bezier(.2, 1.5, .4, 1) var(--pop) both, var(--go) var(--dur) linear var(--lag) infinite; }
+.go-left, .go-right, .go-up, .go-fly, .go-shoot { will-change: translate; animation: scene-pop 0.6s ease-out var(--pop) both, var(--go) var(--dur) linear var(--lag) infinite; }
 .go-left { left: 0 !important; --go: go-left; }
 .go-right { left: 0 !important; --go: go-right; }
 .go-up { top: 0 !important; --go: go-up; }
@@ -322,7 +332,7 @@ html.scene-on #scene { display: block; }
 @keyframes mv-scuttle { from { transform: translateX(-12px) rotate(-3deg); } to { transform: translateX(12px) rotate(3deg); } }
 /* No moving pictures for anyone who has asked their device to reduce motion: they get the still scene. */
 @media (prefers-reduced-motion: reduce) {
-  .scene-item, .si { animation: none !important; }
+  .scene-item, .si, .weed { animation: none !important; }
   .go-left, .go-right { left: var(--rest) !important; }
   .go-up { top: var(--rest) !important; }
   .go-fly, .go-shoot { display: none; }
@@ -348,7 +358,10 @@ html.scene-on .kid-tab.active { background: var(--kid); }
 /* ---------- phones ---------- */
 @media (max-width: 640px) {
   body { padding-left: calc(var(--safe-l) + 10px); padding-right: calc(var(--safe-r) + 10px); }
-  .brand { font-size: 22px; }
+  .brand { font-size: 19px; white-space: nowrap; }
+  html.scene-on .brand { padding: 6px 12px; }
+  .topbar { gap: 8px; }
+  .topbar > .btn { white-space: nowrap; padding-left: 14px; padding-right: 14px; }
   .kid-tile { min-height: 220px; }
   .kid-avatar { font-size: 90px; }
   .kid-avatar-sm { font-size: 42px; }
