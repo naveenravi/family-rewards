@@ -168,7 +168,15 @@ check('help page tap targets at least 60px', smallHelp.length === 0, smallHelp.j
 await page.screenshot({ path: `${SHOTS}/10b-help.png`, fullPage: true });
 await page.locator('.help [data-tab="settings"]').last().click();
 check('back to settings from help', (await page.locator('.pbody [data-action="exportBackup"]').count()) === 1);
+const [dl0] = await Promise.all([page.waitForEvent('download'), page.click('.pbody [data-action="exportBackup"]')]);
+await page.waitForSelector('.modal .dialog');
+check('download asks whether the backup saved', (await page.locator('.modal').innerText()).includes('Did the backup file save'));
+await page.click('.modal [data-r="0"]');
+check('not yet leaves the backup uncounted', (await page.locator('[data-testid="backup-line"]').innerText()).includes('never'));
+await dl0.cancel().catch(() => {});
 const [dl] = await Promise.all([page.waitForEvent('download'), page.click('.pbody [data-action="exportBackup"]')]);
+await page.waitForSelector('.modal .dialog');
+await page.click('.modal [data-r="1"]');
 const fname = dl.suggestedFilename();
 check('export filename', /^family-rewards-backup-\d{4}-\d{2}-\d{2}\.json$/.test(fname), fname);
 const backupPath = SHOTS + '/' + fname;
@@ -364,6 +372,33 @@ check('old PIN no longer works', (await page.locator('.pin-msg').innerText()).in
 await pin('4321');
 await page.waitForSelector('[data-action="lockParent"]');
 check('new PIN works', true);
+
+// Removing a child removes chores and rewards that were only for them
+await page.evaluate(() => {
+  const s = JSON.parse(localStorage.getItem('familyRewards.v1'));
+  const a = s.kids[0].id;
+  s.kids.push({ id: 'kid-c', name: 'Kid C', avatar: '🐸', color: '#51cf66', pictureMode: false });
+  s.tasks.push({ id: 't-only-c', kind: 'chore', title: 'Only C job', icon: '🧹', points: 2, kidIds: ['kid-c'] });
+  s.tasks.push({ id: 't-a-c', kind: 'chore', title: 'A and C job', icon: '🧽', points: 1, kidIds: [a, 'kid-c'] });
+  s.rewards.push({ id: 'r-only-c', title: 'Only C treat', icon: '🍪', cost: 3, kidIds: ['kid-c'] });
+  s.claims.push({ id: 'cl-c', kidId: a, taskId: 't-a-c', ts: Date.now() });
+  localStorage.setItem('familyRewards.v1', JSON.stringify(s));
+});
+await page.reload();
+await page.click('[data-action="openParent"]');
+await pin('4321');
+await page.waitForSelector('[data-action="lockParent"]');
+await page.click('[data-tab="kids"]');
+await page.locator('[data-action="editKid"][data-id="kid-c"]').click();
+await page.click('form.sheet [data-m="delete"]');
+await page.waitForSelector('.modal .dialog');
+check('remove child warns about their own chores and rewards', (await page.locator('.modal .dialog').innerText()).includes('1 chore and 1 reward set only for Kid C'));
+await page.click('.modal .dialog [data-r="1"]');
+await page.waitForFunction(() => !JSON.parse(localStorage.getItem('familyRewards.v1')).kids.some((k) => k.id === 'kid-c'));
+const after = await page.evaluate(() => JSON.parse(localStorage.getItem('familyRewards.v1')));
+check('chore and reward only for the removed child are gone', !after.tasks.some((t) => t.id === 't-only-c') && !after.rewards.some((r) => r.id === 'r-only-c'));
+check('shared chore stays for the other child', JSON.stringify(after.tasks.find((t) => t.id === 't-a-c').kidIds) === JSON.stringify([after.kids[0].id]) && after.claims.some((c) => c.id === 'cl-c'));
+check('no chore or reward became shared with everyone', after.tasks.concat(after.rewards).every((i) => i.kidIds.length > 0 || !['t-only-c', 'r-only-c', 't-a-c'].includes(i.id)));
 
 // Manifest
 const man = await (await page.request.get(BASE + 'manifest.webmanifest')).json();

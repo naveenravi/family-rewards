@@ -5,7 +5,7 @@
   'use strict';
 
   // ---------- constants ----------
-  const APP_VERSION = '1.2.0';
+  const APP_VERSION = '1.2.1';
   const STORE_KEY = 'familyRewards.v1';
   const LOCK_KEY = 'familyRewards.pinLock';
   const APP_ID = 'family-rewards';
@@ -717,7 +717,7 @@
         <li>Each child gets a name, a picture and a colour. Their name stays on this device.</li>
         <li>Tick <b>Pictures only</b> for a child who can’t read yet. Their screens then show big pictures and stars with no words.</li>
         <li>For a picture that isn’t in the grid, type any emoji in the box under it. Tapping a picture in the grid clears the box, and the big preview shows what will be saved.</li>
-        <li>Removing a child also removes their stars and history.</li></ul>`)}
+        <li>Removing a child also removes their stars and history, and any chores or rewards set only for them.</li></ul>`)}
       ${sec('🧹', 'Chores and good behaviours', `<ul>
         <li><b>Chores</b> are jobs, like making the bed. <b>Good behaviours</b> are things like being kind or good listening.</li>
         <li>Each one is worth 1 to 100 stars. Small numbers (1 to 5) show as rows of stars, which is easier for little ones to count.</li>
@@ -751,7 +751,7 @@
       ${sec('💾', 'Backups and moving to a new device', `<ul>
         <li>Everything is saved only on this device. A backup is a single file with all kids, chores, rewards, history and the PIN.</li>
         <li><b>Export backup</b> in Settings. On iPad, choose <b>Save to Files</b> (for example to iCloud Drive). The file is named with today’s date.</li>
-        <li>The top of grown-up mode shows when you last backed up, and reminds you after 7 days.</li>
+        <li>The top of grown-up mode shows when you last backed up, and reminds you after 7 days. Where the file downloads instead of using the Share menu, the app asks whether it saved and only counts it if you say yes.</li>
         <li><b>Import backup</b> replaces everything on this device with the file, including the PIN. It always asks first.</li>
         <li>On a new device, open the app and tap <b>Restore from a backup</b> on the first screen.</li>
         <li>Keep backup files private, because they include the kids’ names.</li></ul>`)}
@@ -1280,12 +1280,20 @@
       return true;
     };
     handler.onDelete = async () => {
-      const ok = await confirmDialog({ icon: '🗑️', title: `Remove ${esc(kid.name)}?`, text: 'This also removes their stars and history from this device.', yes: 'Remove', danger: true });
+      // Chores and rewards set only for this child would otherwise end up with no child picked, which means "everyone".
+      const onlyTheirs = (item) => item.kidIds.length > 0 && item.kidIds.every((k) => k === kid.id);
+      const tasksGone = state.tasks.filter(onlyTheirs);
+      const rewardsGone = state.rewards.filter(onlyTheirs);
+      const alsoGone = [tasksGone.length && `${tasksGone.length} ${tasksGone.length === 1 ? 'chore' : 'chores'}`, rewardsGone.length && `${rewardsGone.length} ${rewardsGone.length === 1 ? 'reward' : 'rewards'}`].filter(Boolean).join(' and ');
+      const ok = await confirmDialog({ icon: '🗑️', title: `Remove ${esc(kid.name)}?`,
+        text: `This also removes their stars and history from this device.${alsoGone ? ` The ${alsoGone} set only for ${esc(kid.name)} will be removed too.` : ''}`, yes: 'Remove', danger: true });
       if (!ok) return false;
       state.kids = state.kids.filter((k) => k.id !== kid.id);
       state.ledger = state.ledger.filter((e) => e.kidId !== kid.id);
-      state.claims = state.claims.filter((c) => c.kidId !== kid.id);
+      state.tasks = state.tasks.filter((t) => !onlyTheirs(t));
+      state.rewards = state.rewards.filter((r) => !onlyTheirs(r));
       for (const item of [...state.tasks, ...state.rewards]) item.kidIds = item.kidIds.filter((k) => k !== kid.id);
+      state.claims = state.claims.filter((c) => c.kidId !== kid.id && taskById(c.taskId));
       save();
       render();
       return true;
@@ -1417,8 +1425,10 @@
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
-    marked();
-    toast(`Downloaded ${name}`);
+    // A browser download can be blocked, cancelled or still waiting for a "Save" tap, and the app can't see which.
+    // So only count the backup once a grown-up says the file was saved.
+    const saved = await confirmDialog({ icon: '💾', title: 'Did the backup file save?', text: `Look for ${esc(name)} in your downloads or files.`, yes: 'Yes, it saved', no: 'Not yet' });
+    if (saved) { marked(); toast('Backup saved.'); } else toast('Backup not counted. Try Export backup again.');
   }
 
   function validateBackup(obj) {
