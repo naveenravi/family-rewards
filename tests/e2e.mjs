@@ -282,6 +282,89 @@ await pp.screenshot({ path: `${SHOTS}/15-phone-kid.png` });
 const overflow = await pp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
 check('no sideways scroll on phone', !overflow);
 
+// Kid's weekly chart on the phone
+await pp.click('[data-panel="week"]');
+check('kid sees 6 past weeks', (await pp.locator('.kid-body .wchart .wcol').count()) === 6);
+await pp.screenshot({ path: `${SHOTS}/17-phone-weeks.png`, fullPage: true });
+const overflowWeek = await pp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+check('weekly chart fits on phone', !overflowWeek);
+
+// Grown-ups: weekly chart, sound, reward unlocked, PIN recovery (on the iPad page)
+await page.click('[data-action="home"]').catch(() => {});
+await page.waitForSelector('[data-action="openParent"]');
+await page.click('[data-action="openParent"]');
+await pin('1234');
+await page.waitForSelector('[data-action="lockParent"]');
+await page.click('[data-tab="history"]');
+check('history shows a weekly chart per child', (await page.locator('.wgrid .wchart').count()) === 2 && (await page.locator('.wgrid .wchart').first().locator('.wcol').count()) === 8);
+const nowStars = await page.evaluate(() => {
+  const s = JSON.parse(localStorage.getItem('familyRewards.v1'));
+  const d = new Date(); const day = (d.getDay() + 6) % 7; d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - day);
+  return s.ledger.filter((e) => e.kidId === s.kids[0].id && e.type === 'earn' && e.doneAt >= d.getTime()).reduce((n, e) => n + e.points, 0);
+});
+check('this week bar shows stars earned', (await page.locator('.wgrid .wchart').first().locator('.wcol.now .wnum').innerText()) === String(nowStars), String(nowStars));
+await page.screenshot({ path: `${SHOTS}/18-history-chart.png` });
+await page.click('[data-tab="settings"]');
+check('sound starts off', (await page.locator('[data-testid="sound-toggle"]').innerText()).includes('off'));
+await page.click('[data-testid="sound-toggle"]');
+check('sound can be turned on', (await page.evaluate(() => JSON.parse(localStorage.getItem('familyRewards.v1')).settings.sound)) === true && (await page.locator('[data-testid="sound-toggle"]').innerText()).includes('on'));
+
+// Reward unlocked: give the first child a reward just out of reach and a chore that reaches it
+await page.evaluate(() => {
+  const s = JSON.parse(localStorage.getItem('familyRewards.v1'));
+  const kid = s.kids[0];
+  const bal = s.ledger.filter((e) => e.kidId === kid.id).reduce((n, e) => n + e.points, 0);
+  s.rewards.push({ id: 'rw-test', title: 'Test treat', icon: '🍦', cost: bal + 1, kidIds: [] });
+  const task = s.tasks.find((t) => t.points >= 1);
+  s.claims = [{ id: 'cl-test', kidId: kid.id, taskId: task.id, ts: Date.now() }];
+  localStorage.setItem('familyRewards.v1', JSON.stringify(s));
+});
+await page.reload();
+await page.click('[data-action="openParent"]');
+await pin('1234');
+await page.waitForSelector('[data-action="lockParent"]');
+await page.click('[data-tab="approvals"]');
+await page.click('.pbody [data-action="approve"]');
+const burstAlt = await page.waitForSelector('#confetti-root .burst img.emo', { state: 'attached', timeout: 1500 }).then((h) => h.getAttribute('alt')).catch(() => null);
+check('big celebration shows the reward picture', burstAlt === '🍦', String(burstAlt));
+await page.waitForSelector('.toast');
+check('reward unlocked celebration', (await page.locator('.toast').last().innerText()).includes('can get Test treat'));
+
+// PIN recovery
+await page.click('[data-tab="settings"]');
+await page.click('[data-action="editRecovery"]');
+await page.fill('input[name="question"]', 'Name of the test whale?');
+await page.fill('input[name="answer"]', 'Blue Whale');
+await page.click('form.sheet button[type=submit]');
+await page.waitForFunction(() => { const s = JSON.parse(localStorage.getItem('familyRewards.v1')); return s.recovery && s.recovery.hash; });
+const recStored = await page.evaluate(() => JSON.parse(localStorage.getItem('familyRewards.v1')).recovery);
+check('recovery answer stored as hash only', recStored.question === 'Name of the test whale?' && !JSON.stringify(recStored).toLowerCase().includes('blue'));
+await page.waitForSelector('[data-testid="recovery-line"]:has-text("test whale")');
+check('settings shows the recovery question', true);
+await page.click('[data-action="lockParent"]');
+await page.click('[data-action="openParent"]');
+await page.waitForSelector('.pin-grid');
+check('PIN pad offers Forgot PIN', (await page.locator('[data-forgot]').count()) === 1);
+await page.click('[data-forgot]');
+await page.fill('input[name="answer"]', 'grey whale');
+await page.click('form.sheet button[type=submit]');
+await page.waitForFunction(() => /not the answer|Too many/.test(document.querySelector('.form-msg')?.textContent || ''));
+check('wrong recovery answer refused', (await page.locator('.form-msg').innerText()).includes('not the answer'));
+await page.fill('input[name="answer"]', '  blue   WHALE! ');
+await page.click('form.sheet button[type=submit]');
+await pin('4321');
+await pin('4321');
+await page.waitForSelector('[data-action="lockParent"]');
+check('recovery lets a grown-up set a new PIN and opens grown-up mode', true);
+await page.click('[data-action="lockParent"]');
+await page.click('[data-action="openParent"]');
+await pin('1234');
+await page.waitForTimeout(500);
+check('old PIN no longer works', (await page.locator('.pin-msg').innerText()).includes('not right'));
+await pin('4321');
+await page.waitForSelector('[data-action="lockParent"]');
+check('new PIN works', true);
+
 // Manifest
 const man = await (await page.request.get(BASE + 'manifest.webmanifest')).json();
 check('manifest ok', man.display === 'standalone' && man.icons.length === 3);

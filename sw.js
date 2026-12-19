@@ -1,5 +1,5 @@
 /* Offline support: cache the app files and serve them without a network. Bump CACHE when files change. */
-const CACHE = 'family-rewards-v1.1.0';
+const CACHE = 'family-rewards-v1.2.0';
 const ASSETS = [
   './',
   './index.html',

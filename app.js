@@ -5,7 +5,7 @@
   'use strict';
 
   // ---------- constants ----------
-  const APP_VERSION = '1.1.0';
+  const APP_VERSION = '1.2.0';
   const STORE_KEY = 'familyRewards.v1';
   const LOCK_KEY = 'familyRewards.pinLock';
   const APP_ID = 'family-rewards';
@@ -74,7 +74,7 @@
 
   // ---------- state ----------
   function defaultState() {
-    return { version: 1, pin: null, kids: [], tasks: [], rewards: [], ledger: [], claims: [], settings: { lastBackupAt: null, createdAt: Date.now() } };
+    return { version: 1, pin: null, kids: [], tasks: [], rewards: [], ledger: [], claims: [], recovery: null, settings: { lastBackupAt: null, createdAt: Date.now(), sound: false } };
   }
 
   /** Checks and cleans a state object (from storage or a backup). Returns null if it isn't usable. */
@@ -112,6 +112,11 @@
     const st = raw.settings || {};
     s.settings.lastBackupAt = isNum(st.lastBackupAt) ? st.lastBackupAt : null;
     s.settings.createdAt = isNum(st.createdAt) ? st.createdAt : Date.now();
+    s.settings.sound = st.sound === true;
+    const rec = raw.recovery;
+    if (rec && isStr(rec.question, 200) && rec.question.trim() && isStr(rec.salt, 100) && isStr(rec.hash, 100) && isNum(rec.iterations) && rec.iterations >= 1000) {
+      s.recovery = { question: rec.question, algo: 'PBKDF2-SHA256', iterations: rec.iterations, salt: rec.salt, hash: rec.hash };
+    }
     return s;
   }
 
@@ -152,12 +157,23 @@
     const salt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
     return { algo: 'PBKDF2-SHA256', iterations: PIN_ITERATIONS, salt, hash: await hashPin(pin, salt, PIN_ITERATIONS) };
   }
-  async function checkPin(pin) {
-    if (!state.pin) return false;
-    const h = await hashPin(pin, state.pin.salt, state.pin.iterations);
-    let diff = h.length ^ state.pin.hash.length;
-    for (let i = 0; i < Math.min(h.length, state.pin.hash.length); i++) diff |= h.charCodeAt(i) ^ state.pin.hash.charCodeAt(i);
+  async function matchesRecord(secret, rec) {
+    if (!rec) return false;
+    const h = await hashPin(secret, rec.salt, rec.iterations);
+    let diff = h.length ^ rec.hash.length;
+    for (let i = 0; i < Math.min(h.length, rec.hash.length); i++) diff |= h.charCodeAt(i) ^ rec.hash.charCodeAt(i);
     return diff === 0;
+  }
+  const checkPin = (pin) => matchesRecord(pin, state.pin);
+  // Recovery answers are compared loosely: case, accents, punctuation and extra spaces don't matter.
+  const normAnswer = (a) => String(a || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  // Wrong PINs and wrong recovery answers share one lockout, so guessing either is slowed down the same way.
+  function noteFailure() {
+    const lock = getLock();
+    const fails = (lock.fails || 0) + 1;
+    const until = fails >= 5 ? Date.now() + Math.min(5 * 60000, 30000 * 2 ** (fails - 5)) : 0;
+    setLock({ fails, until });
+    return until;
   }
   function getLock() {
     try { return JSON.parse(localStorage.getItem(LOCK_KEY)) || { fails: 0, until: 0 }; } catch (e) { return { fails: 0, until: 0 }; }
@@ -449,6 +465,26 @@
     }).join('')}</div>`;
   }
 
+
+  /** Bar chart of stars earned in each of the last few weeks, newest on the right. */
+  function weeklyChart(kid, weeks) {
+    const thisWeek = weekStart(Date.now());
+    const data = Array.from({ length: weeks }, (_, i) => {
+      const from = addDays(thisWeek, -7 * (weeks - 1 - i));
+      const to = addDays(from, 7);
+      const earned = state.ledger.filter((e) => e.kidId === kid.id && e.type === 'earn' && e.doneAt >= from && e.doneAt < to);
+      return { from, stars: earned.reduce((n, e) => n + e.points, 0), jobs: earned.length, now: from === thisWeek };
+    });
+    const max = Math.max(1, ...data.map((d) => d.stars));
+    return `<div class="wchart" style="--kid:${esc(kid.color)}" role="img" aria-label="Stars each week for ${esc(kid.name)}">${data.map((d) => `
+      <div class="wcol ${d.now ? 'now' : ''}">
+        <span class="wnum">${d.stars}</span>
+        <span class="wtrack"><span class="wfill" style="height:${Math.round((d.stars / max) * 100)}%"></span></span>
+        <span class="wlab">${d.now ? 'Now' : fmtDate(d.from, { day: 'numeric', month: 'short' })}</span>
+        <span class="wjobs lbl">${d.jobs} ${d.jobs === 1 ? 'job' : 'jobs'}</span>
+      </div>`).join('')}</div>`;
+  }
+
   function renderKidWeek(kid) {
     const start = weekStart(Date.now());
     const today = dayKey(Date.now());
@@ -462,7 +498,9 @@
     const total = earnedBetween(kid.id, start, addDays(start, 7));
     return `<div class="week-strip">${days}</div>
       <p class="week-total">⭐ ${total}<span class="lbl"> stars this week</span></p>
-      <p class="week-total">🔥 ${streak(kid.id)}<span class="lbl"> days in a row</span></p>`;
+      <p class="week-total">🔥 ${streak(kid.id)}<span class="lbl"> ${streak(kid.id) === 1 ? 'day' : 'days'} in a row</span></p>
+      <h2 class="group-title">📊<span class="lbl"> Past weeks</span></h2>
+      ${weeklyChart(kid, 6)}`;
   }
 
   // ---------- parent mode ----------
@@ -632,6 +670,8 @@
         <button class="btn btn-soft" data-action="week" data-dir="1" ${isThisWeek ? 'disabled' : ''} aria-label="Next week">▶</button>
       </div>
       <div class="sum-grid">${summary}</div>
+      ${state.kids.length ? `<h3 class="ph">📊 Stars each week</h3><div class="wgrid">${state.kids.map((k) => `<div class="sum-card wcard" style="--kid:${esc(k.color)}"><div class="sum-head">${pic(k.avatar)} ${esc(k.name)}</div>${weeklyChart(k, 8)}</div>`).join('')}</div>` : ''}
+      <h3 class="ph">📝 What happened</h3>
       <div class="list">${rows || '<p class="muted">Nothing happened this week.</p>'}</div>`;
   }
 
@@ -646,8 +686,13 @@
         <button class="btn btn-soft" data-action="importBackup">📂 Import backup</button>
         <input type="file" id="import-file" accept=".json,application/json" hidden>
       </div>
+      <h3 class="ph">🔔 Celebration sound</h3>
+      <p class="muted">A short chime with the confetti when you approve a job or a reward is unlocked.</p>
+      <div class="actions"><button class="btn ${state.settings.sound ? 'btn-primary' : 'btn-soft'}" data-action="toggleSound" data-testid="sound-toggle" aria-pressed="${state.settings.sound}">${state.settings.sound ? '🔔 Sound is on' : '🔕 Sound is off'}</button></div>
       <h3 class="ph">🔒 PIN</h3>
       <div class="actions"><button class="btn btn-soft" data-action="changePin">Change PIN</button></div>
+      <p class="muted" data-testid="recovery-line">${state.recovery ? `Recovery question: <b>${esc(state.recovery.question)}</b>` : 'No recovery question yet. Without one, a forgotten PIN means erasing the app or restoring a backup.'}</p>
+      <div class="actions"><button class="btn btn-soft" data-action="editRecovery">🔑 ${state.recovery ? 'Change recovery question' : 'Set a recovery question'}</button></div>
       <h3 class="ph">🧹 Erase</h3>
       <p class="muted">Removes everything from this device, including the PIN. Export a backup first if you might want it back.</p>
       <div class="actions"><button class="btn btn-danger" data-action="eraseAll">Erase everything</button></div>
@@ -682,6 +727,8 @@
         <li>A child taps a chore and then 👍 to say they did it. It shows ⏳ until a grown-up checks it.</li>
         <li>Approve from the child’s screen with the 🔒✅ button at the bottom, or from the <b>Approvals</b> tab. Both need the PIN.</li>
         <li>✅ gives the stars and a celebration. ✖️ declines it with no stars and nothing is recorded.</li>
+        <li>When an approval means a child can now afford a reward, you get a bigger celebration with that reward’s picture.</li>
+        <li>Turn on <b>Celebration sound</b> in Settings for a short chime too. It follows the iPad’s volume and silent switch.</li>
         <li>A child can have only one claim waiting for each chore. Once it’s approved or declined, they can claim it again.</li>
         <li>Tapped a chore by mistake? While it still shows ⏳, the child can tap it again and choose ↩️ to take it back. No PIN is needed, because no stars change.</li></ul>`)}
       ${sec('🎁', 'Rewards shop', `<ul>
@@ -698,6 +745,7 @@
         <li>The 📅 tab on a child’s screen shows the stars they earned each day this week.</li></ul>`)}
       ${sec('📅', 'History and undo', `<ul>
         <li><b>History</b> shows each week from Monday to Sunday: what each child earned, spent and had adjusted, and every entry.</li>
+        <li><b>Stars each week</b> at the top of History is a bar chart of the last 8 weeks for each child, with how many jobs were approved. Kids see their last 6 weeks under 📅 on their own screen.</li>
         <li>Use ◀ and ▶ to see earlier weeks.</li>
         <li><b>Undo</b> removes one entry and updates that child’s stars. Use it if something was approved by mistake.</li></ul>`)}
       ${sec('💾', 'Backups and moving to a new device', `<ul>
@@ -712,8 +760,9 @@
         <li>After 5 wrong tries the PIN pad pauses for 30 seconds, and longer after more wrong tries.</li>
         <li>Grown-up mode locks by itself after 3 minutes without a tap, or when you leave the app.</li>
         <li>To change the PIN, use <b>Change PIN</b> in Settings.</li>
+        <li>Set a <b>recovery question</b> in Settings. If the PIN is forgotten, tap <b>Forgot PIN?</b> on the PIN pad, answer it and choose a new PIN. Pick a question the kids can’t answer. Wrong answers count as wrong PIN tries.</li>
         <li>There’s no PIN reset, so kids can’t get around it. Write the PIN down somewhere the kids won’t find it. A backup brings back the PIN it was saved with.</li>
-        <li>If the PIN is lost, the only way back in is to start fresh: remove the app from the home screen and add it again from the browser.</li></ul>`)}
+        <li>With no recovery question, a lost PIN means starting fresh: remove the app from the home screen and add it again from the browser.</li></ul>`)}
       ${sec('📲', 'Installing, offline and updates', `<ul>
         <li>On iPad, open the link in Safari, tap Share, then <b>Add to Home Screen</b>. Always use the home-screen icon, because Safari tabs keep separate data.</li>
         <li>On Android, open the link in Chrome and choose <b>Install app</b> or <b>Add to Home screen</b>.</li>
@@ -787,7 +836,8 @@
   }
 
   /** Number pad. verify(pin) returns true to accept or an error string. Resolves with the PIN or null. */
-  function pinPad({ title, subtitle = '', verify }) {
+  const FORGOT = Symbol('forgot');
+  function pinPad({ title, subtitle = '', verify, forgot = false }) {
     return new Promise((resolve) => {
       let pin = '';
       let busy = false;
@@ -799,7 +849,7 @@
           <div class="pin-dots" aria-live="polite"></div>
           <div class="pin-msg" role="alert"></div>
           <div class="pin-grid">${keys.map((k) => `<button class="pin-key ${k === 'ok' ? 'pin-ok' : ''}" data-k="${k}" aria-label="${k === 'back' ? 'Delete' : k === 'ok' ? 'Done' : k}">${k === 'back' ? '⌫' : k === 'ok' ? '✓' : k}</button>`).join('')}</div>
-          <button class="btn btn-soft pin-cancel" data-cancel>Cancel</button>
+          <div class="actions pin-actions">${forgot ? '<button class="btn btn-soft" data-forgot>Forgot PIN?</button>' : ''}<button class="btn btn-soft pin-cancel" data-cancel>Cancel</button></div>
         </div>`, { dismissable: false, cls: 'modal-pin' });
       const dots = $('.pin-dots', wrap);
       const msg = $('.pin-msg', wrap);
@@ -841,6 +891,7 @@
         const b = e.target.closest('[data-k]');
         if (b) press(b.dataset.k);
         else if (e.target.closest('[data-cancel]') && !busy) done(null);
+        else if (e.target.closest('[data-forgot]') && !busy) done(FORGOT);
       });
       draw();
     });
@@ -849,17 +900,98 @@
   async function askPin(title = 'Grown-up PIN') {
     const r = await pinPad({
       title,
+      forgot: !!state.recovery,
       verify: async (pin) => {
         const lock = getLock();
         if (lock.until > Date.now()) return lockMessage(lock.until);
         if (await checkPin(pin)) { setLock({ fails: 0, until: 0 }); return true; }
-        const fails = (lock.fails || 0) + 1;
-        const until = fails >= 5 ? Date.now() + Math.min(5 * 60000, 30000 * 2 ** (fails - 5)) : 0;
-        setLock({ fails, until });
+        const until = noteFailure();
         return until ? lockMessage(until) : 'That’s not right. Try again.';
       }
     });
+    if (r === FORGOT) return resetPinWithRecovery();
     return r !== null;
+  }
+
+  /** Forgotten PIN: answer the grown-ups' recovery question, then choose a new PIN. Resolves true once a new PIN is set. */
+  function resetPinWithRecovery() {
+    return new Promise((resolve) => {
+      const rec = state.recovery;
+      if (!rec) { resolve(false); return; }
+      const wrap = openModal(`<form class="sheet" novalidate>
+          <h2>🔑 Forgot the PIN?</h2>
+          <p class="muted">Answer your recovery question to choose a new PIN.</p>
+          <label class="field"><span>${esc(rec.question)}</span>
+            <input type="text" name="answer" maxlength="100" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" required></label>
+          <div class="form-msg" role="alert"></div>
+          <div class="actions"><button type="button" class="btn btn-soft" data-m="cancel">Cancel</button><button type="submit" class="btn btn-primary">Next</button></div>
+        </form>`, { dismissable: false });
+      const form = $('form', wrap);
+      const msg = $('.form-msg', wrap);
+      let busy = false;
+      wrap.addEventListener('click', (e) => { if (e.target.closest('[data-m="cancel"]') && !busy) { wrap.remove(); resolve(false); } });
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const lock = getLock();
+        if (lock.until > Date.now()) { msg.textContent = lockMessage(lock.until); return; }
+        const answer = normAnswer(new FormData(form).get('answer'));
+        if (!answer) { msg.textContent = 'Please type the answer.'; return; }
+        busy = true;
+        msg.textContent = 'Checking…';
+        let ok = false;
+        try { ok = await matchesRecord(answer, rec); } catch (err) { msg.textContent = err.message; busy = false; return; }
+        busy = false;
+        if (!ok) {
+          const until = noteFailure();
+          msg.textContent = until ? lockMessage(until) : 'That’s not the answer. Try again.';
+          return;
+        }
+        setLock({ fails: 0, until: 0 });
+        wrap.remove();
+        const pin = await newPinFlow('Choose a new PIN');
+        if (pin === null) { toast('PIN not changed.'); resolve(false); return; }
+        state.pin = await makePinRecord(pin);
+        save();
+        toast('New PIN saved.');
+        resolve(true);
+      });
+    });
+  }
+
+  function editRecovery() {
+    const rec = state.recovery;
+    const examples = ['What was the name of our first pet?', 'What street did we live on in 2015?', 'Where did we go on our honeymoon?', 'What was my first car?'];
+    const handler = (fd) => {
+      const question = String(fd.get('question') || '').trim().slice(0, 120);
+      const answer = normAnswer(fd.get('answer'));
+      if (!question) return 'Please write a question.';
+      if (answer.length < 3) return 'Please use an answer of at least 3 letters or numbers.';
+      (async () => {
+        try {
+          const salt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+          state.recovery = { question, algo: 'PBKDF2-SHA256', iterations: PIN_ITERATIONS, salt, hash: await hashPin(answer, salt, PIN_ITERATIONS) };
+          save();
+          render();
+          toast('Recovery question saved.');
+        } catch (err) { toast(err.message, 'warn'); }
+      })();
+      return true;
+    };
+    handler.onDelete = async () => {
+      const ok = await confirmDialog({ icon: '🔑', title: 'Remove the recovery question?', text: 'A forgotten PIN will then mean erasing the app or restoring a backup.', yes: 'Remove', danger: true });
+      if (!ok) return false;
+      state.recovery = null;
+      save();
+      render();
+      return true;
+    };
+    formSheet(rec ? 'Change recovery question' : 'Set a recovery question', `
+      <p class="muted">If the PIN is forgotten, answering this lets a grown-up choose a new one. Pick something the kids can’t answer. Capitals, spaces and punctuation in the answer don’t matter.</p>
+      <label class="field"><span>Question</span><input type="text" name="question" maxlength="120" list="recovery-examples" value="${rec ? esc(rec.question) : ''}" autocomplete="off" required>
+        <datalist id="recovery-examples">${examples.map((q) => `<option value="${esc(q)}">`).join('')}</datalist></label>
+      <label class="field"><span>${rec ? 'New answer' : 'Answer'}</span><input type="text" name="answer" maxlength="100" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" required></label>`,
+    handler, rec ? '<button type="button" class="btn btn-danger" data-m="delete">Remove</button>' : '');
   }
 
   async function newPinFlow(title = 'Choose a PIN') {
@@ -878,7 +1010,34 @@
   }
 
   // ---------- celebration ----------
+  // A short chime made on the fly with Web Audio (no sound files). Only plays when a grown-up turns it on in Settings.
+  let audioCtx = null;
+  function chime(big = false) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = audioCtx || new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const notes = big ? [523.25, 659.25, 783.99, 1046.5, 1318.5] : [659.25, 783.99, 1046.5];
+      const t0 = audioCtx.currentTime + 0.02;
+      notes.forEach((f, i) => {
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = 'triangle';
+        o.frequency.value = f;
+        const t = t0 + i * 0.09;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.22, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+        o.connect(g).connect(audioCtx.destination);
+        o.start(t);
+        o.stop(t + 0.5);
+      });
+    } catch (e) { /* sound is a nice-to-have */ }
+  }
+
   function celebrate(big = false, icon = '🎉') {
+    if (state.settings.sound) chime(big);
     const root = $('#confetti-root');
     const burst = document.createElement('div');
     burst.className = 'burst';
@@ -905,14 +1064,30 @@
   }
 
   // ---------- data changes ----------
+  // Rewards a child couldn't afford before an approval but can now. Used to celebrate a reward being unlocked.
+  let justUnlocked = [];
+  const affordable = (kid) => state.rewards.filter((r) => forKid(r, kid) && balance(kid.id) >= r.cost).map((r) => r.id);
+  function celebrateApproval(big = false) {
+    const u = justUnlocked;
+    justUnlocked = [];
+    if (u.length) {
+      const { kid, reward } = u[u.length - 1];
+      celebrate(true, reward.icon);
+      toast(`🎉 ${kid.name} can get ${reward.title} now!`);
+    } else celebrate(big, big ? '🎉' : '⭐');
+  }
   function approveClaim(claimId) {
     const c = state.claims.find((x) => x.id === claimId);
     if (!c) return false;
+    const kidBefore = kidById(c.kidId);
+    const before = kidBefore ? affordable(kidBefore) : [];
     const t = taskById(c.taskId);
     state.claims = state.claims.filter((x) => x.id !== claimId);
     if (!t || !kidById(c.kidId)) { save(); return false; }
     state.ledger.push({ id: uid(), kidId: c.kidId, type: 'earn', points: t.points, ts: Date.now(), doneAt: c.ts, label: t.title, icon: t.icon, refId: t.id });
     save();
+    const kid = kidById(c.kidId);
+    affordable(kid).filter((id) => !before.includes(id)).forEach((id) => justUnlocked.push({ kid, reward: rewardById(id) }));
     return true;
   }
   function rejectClaim(claimId) {
@@ -938,12 +1113,12 @@
       if (b.dataset.m === 'all') {
         let n = 0;
         pendingFor(kid.id).forEach((c) => { if (approveClaim(c.id)) n++; });
-        if (n) celebrate(true);
+        if (n) celebrateApproval(true);
         wrap.remove();
         render();
         return;
       }
-      if (b.dataset.action === 'approve') { if (approveClaim(b.dataset.id)) celebrate(false, '⭐'); }
+      if (b.dataset.action === 'approve') { if (approveClaim(b.dataset.id)) celebrateApproval(); }
       if (b.dataset.action === 'reject') rejectClaim(b.dataset.id);
       render();
       draw();
@@ -1332,12 +1507,12 @@
     },
     lockParent() { lockParent(); },
     parentTab(d) { view.parentTab = d.tab; if (d.tab === 'history') view.week = weekStart(Date.now()); render(); if (d.tab === 'help') window.scrollTo(0, 0); },
-    approve(d) { if (approveClaim(d.id)) celebrate(false, '⭐'); render(); },
+    approve(d) { if (approveClaim(d.id)) celebrateApproval(); render(); },
     reject(d) { rejectClaim(d.id); render(); },
     approveAll() {
       let n = 0;
       state.claims.slice().forEach((c) => { if (approveClaim(c.id)) n++; });
-      if (n) celebrate(true);
+      if (n) celebrateApproval(true);
       render();
     },
     editKid(d) { editKid(d.id); },
@@ -1367,6 +1542,13 @@
       input.value = '';
       input.click();
     },
+    toggleSound() {
+      state.settings.sound = !state.settings.sound;
+      save();
+      render();
+      if (state.settings.sound) chime(false);
+    },
+    editRecovery() { editRecovery(); },
     async changePin() {
       const ok = await askPin('Current PIN');
       if (!ok) return;

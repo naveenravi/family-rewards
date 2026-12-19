@@ -200,6 +200,22 @@ h1, h2, h3, h4 { margin: 0.3em 0; }
 .sum-nums { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); }
 .sum-nums b { color: var(--ink); }
 
+/* ---------- weekly chart ---------- */
+.wgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin: 10px 0; }
+.wchart { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; align-items: end; padding-top: 8px; }
+.wcol { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.wnum { font-weight: 800; font-size: 18px; }
+.wtrack { position: relative; width: 100%; max-width: 46px; height: 120px; background: #f3f0ff; border-radius: 12px; overflow: hidden; }
+.wfill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--kid); border-radius: 12px; opacity: 0.55; transition: height 0.6s ease; }
+.wcol.now .wfill { opacity: 1; }
+.wcol.now .wlab { color: var(--ink); font-weight: 800; }
+.wlab { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.wjobs { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.kid-body .wchart { background: #fff; border-radius: 20px; padding: 14px 10px 10px; box-shadow: var(--shadow); }
+.kid-body .wtrack { height: 150px; }
+.kid-body .wnum { font-size: 24px; }
+.pin-actions { justify-content: center; }
+
 /* ---------- help ---------- */
 .help-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 10px; }
 .help-sec { background: #fff; border-radius: 18px; margin: 10px 0; box-shadow: 0 2px 0 rgba(45, 42, 74, 0.08); }
@@ -262,6 +278,7 @@ body.modal-open { overflow: hidden; }
 .pin-key:active { transform: translateY(3px); }
 .pin-ok { background: var(--primary); color: #fff; }
 .pin-cancel { width: 100%; }
+.pin-actions .btn { flex: 1; }
 .shake { animation: shake 0.4s; }
 
 .toast { position: fixed; left: 50%; bottom: calc(var(--safe-b) + 24px); transform: translate(-50%, 40px); opacity: 0; background: var(--ink); color: #fff; padding: 14px 22px; border-radius: 16px; font-weight: 700; z-index: 80; transition: all 0.3s ease; max-width: 90vw; text-align: center; }

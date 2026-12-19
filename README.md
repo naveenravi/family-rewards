@@ -10,6 +10,9 @@ A bright, offline-first chores and rewards app for kids that installs on a home 
 - **Help for grown-ups**: Settings → "How to use Family Rewards" opens a cheat sheet inside the app, so it works offline too.
 - **A new animated scene each open**: the kids' screens show a sky, sea, space, jungle, rainbow or farm scene, never the same one twice in a row, with fish swimming, clouds drifting, balloons and bubbles floating up and stars twinkling. Devices set to reduce motion get the still scene. Grown-up mode keeps a calm background.
 - **3D pictures**: built-in pictures use Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) 3D artwork (MIT licence, see `pics/LICENSE.txt`), so they look the same on iPad and Android. Each scene also has a drawn landscape behind it.
+- **Celebrations**: confetti on every approval, a bigger party with the reward's picture when an approval means a child can now afford a reward, and an optional chime (Settings → Celebration sound, off to start with).
+- **Stars each week**: a bar chart of the last 8 weeks per child in History (stars earned and jobs approved); kids see their last 6 weeks under 📅.
+- **Forgotten PIN**: set a recovery question in Settings; "Forgot PIN?" on the PIN pad lets a grown-up answer it and choose a new PIN. The answer is stored only as a PBKDF2 hash, and wrong answers share the PIN's lockout.
 
 Nothing is sold and nothing costs money: rewards are things the family agrees on, and swapping stars for a reward always needs the PIN.
 
