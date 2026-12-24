@@ -5,7 +5,7 @@
   'use strict';
 
   // ---------- constants ----------
-  const APP_VERSION = '1.2.1';
+  const APP_VERSION = '1.3.0';
   const STORE_KEY = 'familyRewards.v1';
   const LOCK_KEY = 'familyRewards.pinLock';
   const APP_ID = 'family-rewards';
@@ -21,11 +21,13 @@
   const TASK_ICONS = ['🛏️', '🪥', '🧸', '🧺', '🍽️', '🧹', '🗑️', '👕', '👟', '🎒', '📚', '✏️', '🎹', '🚿', '🛁', '🥦', '🍎', '🥛', '💧', '🐕', '🪴', '🧼', '😴', '🌅', '🤝', '💛', '👂', '🙏', '🧩', '🚗', '🧽', '😊'];
   const REWARD_ICONS = ['⭐', '🍦', '🍪', '🧁', '🍭', '📖', '📺', '🎮', '🛝', '🏊', '🎨', '🧸', '🎁', '🎈', '🍕', '🎬', '🚲', '⚽', '🌳', '🦖', '🎪', '⏰', '🌙', '🏆'];
 
+  // [title, icon, stars, one short word for new readers]
   const STARTER = {
-    chore: [['Make your bed', '🛏️', 2], ['Brush your teeth', '🪥', 1], ['Tidy your toys', '🧸', 2], ['Clothes in the basket', '🧺', 1], ['Help set the table', '🍽️', 2], ['Read a book', '📚', 3]],
-    behaviour: [['Kind to others', '🤝', 2], ['Good listening', '👂', 1], ['Tried a new food', '🥦', 2], ['Said please and thank you', '🙏', 1]],
-    reward: [['Sticker', '⭐', 5], ['Extra bedtime story', '📖', 10], ['15 minutes of screen time', '📺', 15], ['Trip to the park', '🛝', 20], ['Ice cream', '🍦', 25], ['Small toy', '🎁', 50]]
+    chore: [['Make your bed', '🛏️', 2, 'bed'], ['Brush your teeth', '🪥', 1, 'teeth'], ['Tidy your toys', '🧸', 2, 'toys'], ['Clothes in the basket', '🧺', 1, 'basket'], ['Help set the table', '🍽️', 2, 'table'], ['Read a book', '📚', 3, 'book']],
+    behaviour: [['Kind to others', '🤝', 2, 'kind'], ['Good listening', '👂', 1, 'listen'], ['Tried a new food', '🥦', 2, 'food'], ['Said please and thank you', '🙏', 1, 'please']],
+    reward: [['Sticker', '⭐', 5, 'sticker'], ['Extra bedtime story', '📖', 10, 'story'], ['15 minutes of screen time', '📺', 15, 'TV'], ['Trip to the park', '🛝', 20, 'park'], ['Ice cream', '🍦', 25, 'ice cream'], ['Small toy', '🎁', 50, 'toy']]
   };
+  const STARTER_WORDS = Object.fromEntries(Object.values(STARTER).flat().map(([title, , , word]) => [title, word]));
 
   // ---------- small helpers ----------
   const $ = (sel, root = document) => root.querySelector(sel);
@@ -38,6 +40,9 @@
   const picKey = (e) => [...String(e || '').replace(/\uFE0F/g, '')].map((c) => c.codePointAt(0).toString(16)).join('-');
   const pic = (e) => (PICS.has(picKey(e)) ? `<img class="emo" src="pics/${picKey(e)}.webp" alt="${esc(e)}" draggable="false">` : esc(e));
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const starCount = (n) => `${n} star${n === 1 ? '' : 's'}`;
+  /** One short word for a job or reward: the grown-up's own, the starter list's, or the whole name. */
+  const shortWord = (item) => item.word || STARTER_WORDS[item.title] || item.title;
   const isStr = (v, max = 200) => typeof v === 'string' && v.length <= max;
   const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
   const reducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -74,13 +79,21 @@
 
   // ---------- state ----------
   function defaultState() {
-    return { version: 1, pin: null, kids: [], tasks: [], rewards: [], ledger: [], claims: [], recovery: null, settings: { lastBackupAt: null, createdAt: Date.now(), sound: false } };
+    return { version: 1, pin: null, kids: [], tasks: [], rewards: [], ledger: [], claims: [], recovery: null, unseen: [], retry: [], settings: { lastBackupAt: null, createdAt: Date.now(), sound: false } };
   }
 
+  // Added in 1.3.0, all optional so older saved data and backups still load:
+  //   pin.len        how many numbers the PIN has, so the pad can check it as soon as the last one goes in
+  //   kid.words      'all' | 'short' | 'none' (kid.pictureMode is still written for older versions of the app)
+  //   kid.goalId     the reward this child is saving for
+  //   task.word, reward.word   one short word for new readers
+  //   task.once      true if the job can be done once a day
+  //   unseen         ledger ids of stars the child hasn't watched arrive yet
+  //   retry          jobs a grown-up declined, so the child sees a gentle "try again"
   /** Checks and cleans a state object (from storage or a backup). Returns null if it isn't usable. */
   function normalizeState(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-    for (const key of ['kids', 'tasks', 'rewards', 'ledger', 'claims']) {
+    for (const key of ['kids', 'tasks', 'rewards', 'ledger', 'claims', 'unseen', 'retry']) {
       if (raw[key] !== undefined && !Array.isArray(raw[key])) return null;
     }
     const s = defaultState();
@@ -88,19 +101,22 @@
     if (pin !== null && pin !== undefined) {
       if (!pin || !isStr(pin.salt, 100) || !isStr(pin.hash, 100) || !isNum(pin.iterations) || pin.iterations < 1000) return null;
       s.pin = { algo: 'PBKDF2-SHA256', iterations: pin.iterations, salt: pin.salt, hash: pin.hash };
+      if ([4, 5, 6].includes(pin.len)) s.pin.len = pin.len;
     }
+    const okWord = (w) => (isStr(w, 20) ? w.trim() : '');
     const okKidIds = (ids) => Array.isArray(ids) ? ids.filter((x) => isStr(x, 40)) : [];
     s.kids = (raw.kids || []).filter((k) => k && isStr(k.id, 40) && isStr(k.name, 40)).map((k) => ({
       id: k.id, name: k.name, avatar: isStr(k.avatar, 16) && k.avatar ? k.avatar : '⭐',
       color: isStr(k.color, 20) && /^#[0-9a-f]{3,8}$/i.test(k.color) ? k.color : COLORS[0],
-      pictureMode: !!k.pictureMode
-    }));
+      words: ['all', 'short', 'none'].includes(k.words) ? k.words : k.pictureMode ? 'none' : 'all',
+      goalId: isStr(k.goalId, 40) ? k.goalId : null
+    })).map((k) => ({ ...k, pictureMode: k.words === 'none' }));
     s.tasks = (raw.tasks || []).filter((t) => t && isStr(t.id, 40) && isStr(t.title, 80) && isNum(t.points)).map((t) => ({
       id: t.id, kind: t.kind === 'behaviour' ? 'behaviour' : 'chore', title: t.title,
-      icon: isStr(t.icon, 16) && t.icon ? t.icon : '⭐', points: clampInt(t.points, 1, 1000), kidIds: okKidIds(t.kidIds)
+      icon: isStr(t.icon, 16) && t.icon ? t.icon : '⭐', points: clampInt(t.points, 1, 1000), kidIds: okKidIds(t.kidIds), word: okWord(t.word), once: t.once === true
     }));
     s.rewards = (raw.rewards || []).filter((r) => r && isStr(r.id, 40) && isStr(r.title, 80) && isNum(r.cost)).map((r) => ({
-      id: r.id, title: r.title, icon: isStr(r.icon, 16) && r.icon ? r.icon : '🎁', cost: clampInt(r.cost, 1, 100000), kidIds: okKidIds(r.kidIds)
+      id: r.id, title: r.title, icon: isStr(r.icon, 16) && r.icon ? r.icon : '🎁', cost: clampInt(r.cost, 1, 100000), kidIds: okKidIds(r.kidIds), word: okWord(r.word)
     }));
     const types = ['earn', 'adjust', 'redeem'];
     s.ledger = (raw.ledger || []).filter((e) => e && isStr(e.id, 40) && isStr(e.kidId, 40) && types.includes(e.type) && isNum(e.points) && isNum(e.ts)).map((e) => ({
@@ -109,6 +125,8 @@
       refId: isStr(e.refId, 40) ? e.refId : null
     }));
     s.claims = (raw.claims || []).filter((c) => c && isStr(c.id, 40) && isStr(c.kidId, 40) && isStr(c.taskId, 40) && isNum(c.ts)).map((c) => ({ id: c.id, kidId: c.kidId, taskId: c.taskId, ts: c.ts }));
+    s.unseen = (raw.unseen || []).filter((id) => isStr(id, 40)).slice(-500);
+    s.retry = (raw.retry || []).filter((c) => c && isStr(c.kidId, 40) && isStr(c.taskId, 40) && isNum(c.ts)).map((c) => ({ kidId: c.kidId, taskId: c.taskId, ts: c.ts }));
     const st = raw.settings || {};
     s.settings.lastBackupAt = isNum(st.lastBackupAt) ? st.lastBackupAt : null;
     s.settings.createdAt = isNum(st.createdAt) ? st.createdAt : Date.now();
@@ -155,7 +173,7 @@
   }
   async function makePinRecord(pin) {
     const salt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
-    return { algo: 'PBKDF2-SHA256', iterations: PIN_ITERATIONS, salt, hash: await hashPin(pin, salt, PIN_ITERATIONS) };
+    return { algo: 'PBKDF2-SHA256', iterations: PIN_ITERATIONS, salt, hash: await hashPin(pin, salt, PIN_ITERATIONS), len: pin.length };
   }
   async function matchesRecord(secret, rec) {
     if (!rec) return false;
@@ -201,13 +219,29 @@
   function earnedBetween(kidId, from, to) {
     return state.ledger.filter((e) => e.kidId === kidId && e.type === 'earn' && e.doneAt >= from && e.doneAt < to).reduce((s, e) => s + e.points, 0);
   }
+  /** The reward on the child's progress bar: the one they chose, or else the next one they can't afford yet. */
   function nextReward(kid) {
-    const bal = balance(kid.id);
+    const bal = shownBalance(kid.id);
     const list = state.rewards.filter((r) => forKid(r, kid)).sort((a, b) => a.cost - b.cost);
     if (!list.length) return null;
+    const chosen = list.find((r) => r.id === kid.goalId);
+    if (chosen) return { reward: chosen, have: bal, ready: bal >= chosen.cost, chosen: true };
     const next = list.find((r) => r.cost > bal);
-    return next ? { reward: next, have: bal, all: false } : { reward: list[list.length - 1], have: bal, all: true };
+    return next ? { reward: next, have: bal, ready: false } : { reward: list[list.length - 1], have: bal, ready: true };
   }
+  const readyCount = (kid) => state.rewards.filter((r) => forKid(r, kid) && shownBalance(kid.id) >= r.cost).length;
+  /** How many times this child has had this job approved today, by the day they did it. */
+  function doneToday(kidId, taskId) {
+    const today = dayKey(Date.now());
+    return state.ledger.filter((e) => e.type === 'earn' && e.kidId === kidId && e.refId === taskId && dayKey(e.doneAt) === today).length;
+  }
+  const retryToday = (kidId, taskId) => state.retry.some((c) => c.kidId === kidId && c.taskId === taskId && dayKey(c.ts) === dayKey(Date.now()));
+  const clearRetry = (kidId, taskId) => { state.retry = state.retry.filter((c) => !(c.kidId === kidId && c.taskId === taskId)); };
+  /** Stars approved since the child last looked, so they can watch them arrive. */
+  const unseenFor = (kidId) => state.ledger.filter((e) => e.kidId === kidId && state.unseen.includes(e.id));
+  const unseenStars = (kidId) => unseenFor(kidId).reduce((n, e) => n + e.points, 0);
+  const shownBalance = (kidId) => Math.max(0, balance(kidId) - unseenStars(kidId));
+
   function daysSinceBackup() {
     const t = state.settings.lastBackupAt;
     return t ? Math.floor((Date.now() - t) / DAY_MS) : null;
@@ -225,26 +259,36 @@
   }
 
   // ---------- view state ----------
-  const view = { screen: 'home', kidId: null, kidPanel: 'tasks', parentTab: 'approvals', week: weekStart(Date.now()), adjustKid: null };
+  const view = { screen: 'home', kidId: null, kidPanel: 'tasks', parentTab: 'approvals', week: weekStart(Date.now()), adjustKid: null, adjust: { amount: '1', reason: '' } };
   let parentUnlocked = false;
   let idleTimer = null;
 
   // ---------- rendering ----------
   function starsHtml(n) {
-    if (n >= 1 && n <= 5) return `<span class="stars" aria-label="${n} stars">${'⭐'.repeat(n)}</span>`;
-    return `<span class="stars" aria-label="${n} stars">⭐<b>${n}</b></span>`;
+    if (n >= 1 && n <= 5) return `<span class="stars" role="img" aria-label="${starCount(n)}">${'⭐'.repeat(n)}</span>`;
+    return `<span class="stars" role="img" aria-label="${starCount(n)}">⭐<b>${n}</b></span>`;
+  }
+  /** Words on the kids' screens: the full label, and one short word for children who are starting to read. */
+  const lbl = (full, word) => `<span class="lbl">${full}</span>${word ? `<span class="word">${word}</span>` : ''}`;
+  const kidClass = (kid) => (kid.words === 'none' ? 'pictures' : kid.words === 'short' ? 'pictures first-words' : '');
+  /** How close a child is to a reward, in pictures: a bar, and an empty star for each one still to earn. */
+  function starProgress(have, cost) {
+    const need = Math.max(0, cost - have);
+    return `<div class="sp" role="img" aria-label="${have} of ${starCount(cost)}">
+        <div class="sp-line"><b>⭐ ${have}</b><span class="mini-bar"><span style="width:${Math.min(100, Math.round((have / cost) * 100))}%"></span></span><b>${cost}</b></div>
+        ${need && need <= 10 ? `<div class="sp-need">${'<i class="star-gap"></i>'.repeat(need)}</div>` : ''}</div>`;
   }
 
   function progressHtml(kid) {
     const nr = nextReward(kid);
     if (!nr) return '';
-    const pct = nr.all ? 100 : Math.max(0, Math.min(100, Math.round((nr.have / nr.reward.cost) * 100)));
+    const pct = nr.ready ? 100 : Math.max(0, Math.min(100, Math.round((nr.have / nr.reward.cost) * 100)));
     const need = Math.max(0, nr.reward.cost - nr.have);
     return `
-      <section class="goal ${nr.all ? 'goal-full' : ''}" aria-label="Progress to next reward">
-        <div class="goal-bar"><div class="goal-fill" style="width:${pct}%"></div><span class="goal-text">⭐ ${nr.have} / ${nr.reward.cost}</span></div>
+      <section class="goal ${nr.ready ? 'goal-full' : ''}" aria-label="Progress to ${esc(nr.reward.title)}">
+        <div class="goal-bar"><div class="goal-fill" style="width:${pct}%"></div><span class="goal-text">⭐ <span data-bal>${nr.have}</span> / ${nr.reward.cost}</span></div>
         <div class="goal-reward"><span class="goal-icon">${pic(nr.reward.icon)}</span>
-          <span class="lbl">${nr.all ? 'You can pick a reward!' : `${need} more for ${esc(nr.reward.title)}`}</span></div>
+          ${lbl(nr.ready ? 'You can have it!' : `${need} more`, nr.ready ? 'yes!' : '')}</div>
       </section>`;
   }
 
@@ -342,6 +386,10 @@
 
   function render() {
     const app = $('#app');
+    // Redrawing replaces every button, so remember which one had the focus and give it back afterwards.
+    const keyOf = (el) => [el.dataset.action, el.dataset.id, el.dataset.tab, el.dataset.panel, el.dataset.dir].join('|');
+    const focused = document.activeElement && app.contains(document.activeElement) && document.activeElement.closest('[data-action]');
+    const focusKey = focused ? keyOf(focused) : null;
     document.body.className = `screen-${view.screen}` + ($('#modal-root').children.length ? ' modal-open' : '');
     if (!state.pin) {
       app.innerHTML = renderWelcome();
@@ -354,6 +402,7 @@
       document.body.className = 'screen-home' + ($('#modal-root').children.length ? ' modal-open' : '');
       app.innerHTML = renderHome();
     }
+    if (focusKey) { const el = [...app.querySelectorAll('[data-action]')].find((x) => keyOf(x) === focusKey); if (el) el.focus({ preventScroll: true }); }
     // Kids' screens get the colourful scene; grown-up mode and setup keep the calm background.
     document.documentElement.classList.toggle('scene-on', !!state.pin && (view.screen === 'home' || view.screen === 'kid'));
   }
@@ -363,14 +412,13 @@
       <section class="welcome">
         <div class="welcome-icon">⭐</div>
         <h1>Family Rewards</h1>
-        <p>Chores, good behaviour and rewards. Everything stays on this device.</p>
-        <p>First, choose a grown-up PIN. Kids won’t be able to change points without it.</p>
+        <p>Jobs, kindness and rewards. Everything stays on this device.</p>
+        <p>First, choose a grown-up PIN. Kids won’t be able to change stars without it.</p>
         <div class="actions" style="justify-content:center">
           <button class="btn btn-primary btn-big" data-action="setup">🔒 Choose a PIN</button>
         </div>
         <p class="muted small">Moving to a new device?</p>
         <button class="btn btn-soft" data-action="importBackup">📂 Restore from a backup</button>
-        <input type="file" id="import-file" accept=".json,application/json" hidden>
       </section>`;
   }
 
@@ -378,11 +426,12 @@
     const kids = state.kids.map((k) => {
       const p = pendingFor(k.id).length;
       const s = streak(k.id);
+      const fresh = unseenStars(k.id);
       return `
-        <button class="kid-tile" style="--kid:${esc(k.color)}" data-action="openKid" data-id="${esc(k.id)}" aria-label="${esc(k.name)}">
+        <button class="kid-tile" style="--kid:${esc(k.color)}" data-action="openKid" data-id="${esc(k.id)}" aria-label="${esc(k.name)}, ${starCount(shownBalance(k.id))}${fresh > 0 ? `, ${fresh} new` : ''}${p ? `, ${p} waiting` : ''}">
           <span class="kid-avatar">${pic(k.avatar)}</span>
           <span class="kid-name">${esc(k.name)}</span>
-          <span class="kid-meta"><span class="pill">⭐ ${balance(k.id)}</span>${s ? `<span class="pill">🔥 ${s}</span>` : ''}${p ? `<span class="pill pill-wait">⏳ ${p}</span>` : ''}</span>
+          <span class="kid-meta"><span class="pill">⭐ ${shownBalance(k.id)}</span>${fresh > 0 ? `<span class="pill pill-new">🎁 +${fresh}</span>` : ''}${s ? `<span class="pill">🔥 ${s}</span>` : ''}${p ? `<span class="pill pill-wait">⏳ ${p}</span>` : ''}</span>
         </button>`;
     }).join('');
     return `
@@ -396,56 +445,66 @@
   }
 
   function renderKid(kid) {
-    const pics = kid.pictureMode ? 'pictures' : '';
     const pending = pendingFor(kid.id);
     let body = '';
     if (view.kidPanel === 'shop') body = renderShop(kid);
     else if (view.kidPanel === 'week') body = renderKidWeek(kid);
     else body = renderTaskGrid(kid);
     const s = streak(kid.id);
+    const ready = readyCount(kid);
     return `
-      <div class="kid-view ${pics}" style="--kid:${esc(kid.color)}">
+      <div class="kid-view ${kidClass(kid)}" style="--kid:${esc(kid.color)}">
         <header class="topbar kid-top">
           <button class="btn btn-icon" data-action="home" aria-label="Home">🏠</button>
-          <div class="kid-id"><span class="kid-avatar-sm">${pic(kid.avatar)}</span><span class="kid-name-sm lbl">${esc(kid.name)}</span></div>
+          <div class="kid-id"><span class="kid-avatar-sm">${pic(kid.avatar)}</span><span class="kid-name-sm">${lbl(esc(kid.name), esc(kid.name))}</span></div>
+          ${progressHtml(kid)}
           <div class="kid-stats">
-            <span class="stat" aria-label="Stars">⭐ <b>${balance(kid.id)}</b></span>
-            <span class="stat ${s ? '' : 'stat-dim'}" aria-label="Streak in days">🔥 <b>${s}</b></span>
+            <span class="stat" role="img" aria-label="${starCount(shownBalance(kid.id))}">⭐ <b data-bal>${shownBalance(kid.id)}</b></span>
+            <span class="stat ${s ? '' : 'stat-dim'}" role="img" aria-label="${s} ${s === 1 ? 'day' : 'days'} in a row">🔥 <b>${s}</b></span>
           </div>
         </header>
-        ${progressHtml(kid)}
         <nav class="kid-tabs" role="tablist">
-          ${kidTab('tasks', '🧹', 'Jobs')}${kidTab('shop', '🎁', 'Rewards')}${kidTab('week', '📅', 'My week')}
+          ${kidTab('tasks', '🧹', 'Jobs', 'jobs')}${kidTab('shop', '🎁', 'Rewards', 'rewards', ready)}${kidTab('week', '📅', 'My week', 'week')}
         </nav>
         <section class="kid-body">${body}</section>
         ${pending.length ? `
           <div class="wait-bar">
-            <span class="wait-text">⏳ ${pending.map((c) => esc(taskById(c.taskId)?.icon || '⭐')).join(' ')}<span class="lbl"> waiting for a grown-up</span></span>
-            <button class="btn btn-primary" data-action="kidApprove" aria-label="Grown-up check">🔒 ✅</button>
+            <span class="wait-text">⏳ ${pending.map((c) => pic(taskById(c.taskId)?.icon || '⭐')).join(' ')}<span class="lbl"> waiting for a grown-up</span></span>
+            <button class="btn btn-primary" data-action="kidApprove" aria-label="Grown-up check">🔒 <span class="lbl">Grown-up</span><span class="pic-only">✓</span></button>
           </div>` : ''}
       </div>`;
   }
-  function kidTab(id, icon, label) {
-    return `<button class="kid-tab ${view.kidPanel === id ? 'active' : ''}" role="tab" aria-selected="${view.kidPanel === id}" data-action="kidPanel" data-panel="${id}" aria-label="${label}">${icon}<span class="lbl"> ${label}</span></button>`;
+  function kidTab(id, icon, label, word, ready = 0) {
+    return `<button class="kid-tab ${view.kidPanel === id ? 'active' : ''}" role="tab" aria-selected="${view.kidPanel === id}" data-action="kidPanel" data-panel="${id}" aria-label="${label}${ready ? `, ${ready} ready` : ''}">${icon} ${lbl(label, word)}${ready ? `<span class="ready">${ready}<span class="lbl"> ready</span></span>` : ''}</button>`;
   }
 
   function renderTaskGrid(kid) {
     const tasks = state.tasks.filter((t) => forKid(t, kid));
     if (!tasks.length) return `<div class="empty"><div class="empty-icon">🧹</div><p class="lbl">No jobs yet. Ask a grown-up to add some.</p></div>`;
     const pendingIds = new Set(pendingFor(kid.id).map((c) => c.taskId));
-    const card = (t) => `
-      <button class="card task-card ${pendingIds.has(t.id) ? 'is-pending' : ''}" data-action="claim" data-id="${esc(t.id)}" aria-label="${esc(t.title)}, ${t.points} stars">
+    const card = (t) => {
+      const waiting = pendingIds.has(t.id);
+      const done = doneToday(kid.id, t.id);
+      const again = !waiting && !done && retryToday(kid.id, t.id);
+      const mark = waiting ? ['is-pending', '<span class="badge">⏳</span>', 'waiting for a grown-up']
+        : done ? ['is-done', `<span class="badge done-mark">✓${done > 1 ? `<small>${done}</small>` : ''}</span>`, 'done today']
+          : again ? ['is-again', '<span class="badge">🔁</span>', 'try again'] : ['', '', ''];
+      return `
+      <button class="card task-card ${mark[0]}" data-action="claim" data-id="${esc(t.id)}" aria-label="${esc(t.title)}, ${starCount(t.points)}${mark[2] ? `, ${mark[2]}` : ''}">
         <span class="card-icon">${pic(t.icon)}</span>
-        <span class="card-title lbl">${esc(t.title)}</span>
+        <span class="card-title">${lbl(esc(t.title), esc(shortWord(t)))}</span>
         ${starsHtml(t.points)}
-        ${pendingIds.has(t.id) ? '<span class="badge">⏳</span>' : ''}
+        ${mark[1]}
       </button>`;
+    };
     const group = (kind, icon, label) => {
       const list = tasks.filter((t) => t.kind === kind);
       if (!list.length) return '';
-      return `<h2 class="group-title">${icon}<span class="lbl"> ${label}</span></h2><div class="grid">${list.map(card).join('')}</div>`;
+      // The first group sits right under the Jobs tab, so it doesn't need to say "Jobs" again.
+      const title = kind === 'chore' ? `<h2 class="sr-only">${label}</h2>` : `<h2 class="group-title">${icon} ${lbl(label, 'kind')}</h2>`;
+      return `${title}<div class="grid">${list.map(card).join('')}</div>`;
     };
-    return group('chore', '🧹', 'Jobs') + group('behaviour', '💛', 'Being kind and helpful');
+    return group('chore', '🧹', 'Jobs') + group('behaviour', '💛', 'Kind and helpful');
   }
 
   function renderShop(kid) {
@@ -456,11 +515,12 @@
       const can = bal >= r.cost;
       const pct = Math.min(100, Math.round((bal / r.cost) * 100));
       return `
-        <button class="card reward-card ${can ? 'can' : 'cant'}" data-action="reward" data-id="${esc(r.id)}" aria-label="${esc(r.title)}, ${r.cost} stars">
+        <button class="card reward-card ${can ? 'can' : 'cant'}" data-action="reward" data-id="${esc(r.id)}" aria-label="${esc(r.title)}, ${starCount(r.cost)}${can ? ', ready' : ''}${r.id === kid.goalId ? ', saving for this' : ''}">
           <span class="card-icon">${pic(r.icon)}</span>
-          <span class="card-title lbl">${esc(r.title)}</span>
+          <span class="card-title">${lbl(esc(r.title), esc(shortWord(r)))}</span>
           <span class="price">⭐ ${r.cost}</span>
-          ${can ? '<span class="badge badge-ok">✅</span>' : `<span class="mini-bar"><span style="width:${pct}%"></span></span>`}
+          ${can ? '' : `<span class="mini-bar"><span style="width:${pct}%"></span></span>`}
+          ${r.id === kid.goalId ? '<span class="badge">🎯</span>' : ''}
         </button>`;
     }).join('')}</div>`;
   }
@@ -497,7 +557,7 @@
     }).join('');
     const total = earnedBetween(kid.id, start, addDays(start, 7));
     return `<div class="week-strip">${days}</div>
-      <p class="week-total">⭐ ${total}<span class="lbl"> stars this week</span></p>
+      <p class="week-total">⭐ ${total}<span class="lbl"> ${total === 1 ? 'star' : 'stars'} this week</span></p>
       <p class="week-total">🔥 ${streak(kid.id)}<span class="lbl"> ${streak(kid.id) === 1 ? 'day' : 'days'} in a row</span></p>
       <h2 class="group-title">📊<span class="lbl"> Past weeks</span></h2>
       ${weeklyChart(kid, 6)}`;
@@ -505,14 +565,14 @@
 
   // ---------- parent mode ----------
   const PARENT_TABS = [
-    ['approvals', '✅', 'Approvals'], ['kids', '🧒', 'Kids'], ['tasks', '🧹', 'Chores'], ['rewards', '🎁', 'Rewards'],
-    ['points', '±', 'Points'], ['history', '📅', 'History'], ['settings', '⚙️', 'Settings']
+    ['approvals', '✅', 'Approvals'], ['kids', '🧒', 'Kids'], ['tasks', '🧹', 'Jobs'], ['rewards', '🎁', 'Rewards'],
+    ['points', '⭐', 'Stars'], ['history', '📅', 'History'], ['settings', '⚙️', 'Settings']
   ];
 
   function renderParent() {
     const waiting = state.claims.length;
     const tabs = PARENT_TABS.map(([id, icon, label]) =>
-      `<button class="ptab ${view.parentTab === id || (id === 'settings' && view.parentTab === 'help') ? 'active' : ''}" data-action="parentTab" data-tab="${id}"><span class="ptab-icon">${icon}</span><span>${label}</span>${id === 'approvals' && waiting ? `<span class="count">${waiting}</span>` : ''}</button>`).join('');
+      `<button class="ptab ${view.parentTab === id || (id === 'settings' && view.parentTab === 'help') ? 'active' : ''}" data-action="parentTab" data-tab="${id}"${view.parentTab === id ? ' aria-current="page"' : ''}><span class="ptab-icon">${icon}</span><span>${label}</span>${id === 'approvals' && waiting ? `<span class="count">${waiting}</span>` : ''}</button>`).join('');
     let body = '';
     switch (view.parentTab) {
       case 'kids': body = renderParentKids(); break;
@@ -545,12 +605,13 @@
     const t = taskById(c.taskId);
     if (!kid || !t) return '';
     return `
-      <div class="row">
+      <div class="row row-claim">
         <span class="row-icon">${pic(kid.avatar)}</span><span class="row-icon">${pic(t.icon)}</span>
         <span class="row-main"><b>${esc(t.title)}</b><small>${esc(kid.name)} · ${fmtDate(c.ts, { weekday: 'short', day: 'numeric', month: 'short' })} ${fmtTime(c.ts)}</small></span>
         <span class="row-pts">+${t.points}</span>
-        <button class="btn btn-ok" data-action="approve" data-id="${esc(c.id)}" aria-label="Approve">✅</button>
-        <button class="btn btn-no" data-action="reject" data-id="${esc(c.id)}" aria-label="Not approved">✖️</button>
+        <span class="row-acts">
+          <button class="btn btn-soft btn-decline" data-action="reject" data-id="${esc(c.id)}" aria-label="Not yet: ${esc(t.title)}">Not yet</button>
+          <button class="btn btn-ok" data-action="approve" data-id="${esc(c.id)}" aria-label="Approve ${esc(t.title)}">✓ Approve</button></span>
       </div>`;
   }
 
@@ -559,28 +620,28 @@
     if (!state.kids.length) return setupHint();
     if (!state.claims.length) return `<div class="empty"><div class="empty-icon">🎉</div><p>Nothing waiting for approval.</p></div>`;
     return `<div class="list">${state.claims.slice().sort((a, b) => a.ts - b.ts).map(claimRow).join('')}</div>
-      <div class="actions"><button class="btn btn-primary" data-action="approveAll">✅ Approve all (${state.claims.length})</button></div>`;
+      <div class="actions"><button class="btn btn-primary" data-action="approveAll">✓ Approve all (${state.claims.length})</button></div>`;
   }
 
   function setupHint() {
     return `<div class="hint"><h3>Getting started</h3>
       <ol><li>Add each child on the <b>Kids</b> tab. Their names stay on this device.</li>
-      <li>Add chores and good behaviours on the <b>Chores</b> tab, or use the starter ideas.</li>
+      <li>Add jobs, and kind and helpful things, on the <b>Jobs</b> tab, or use the starter ideas.</li>
       <li>Add rewards with star prices on the <b>Rewards</b> tab.</li>
       <li>Tap <b>Lock</b> and hand the iPad over.</li></ol></div>`;
   }
 
   function kidScope(item) {
     if (!item.kidIds.length) return 'Everyone';
-    return item.kidIds.map((id) => kidById(id)).filter(Boolean).map((k) => k.avatar + ' ' + esc(k.name)).join(', ') || 'Everyone';
+    return item.kidIds.map((id) => kidById(id)).filter(Boolean).map((k) => pic(k.avatar) + ' ' + esc(k.name)).join(', ') || 'Everyone';
   }
 
   function renderParentKids() {
     const rows = state.kids.map((k) => `
       <div class="row" style="--kid:${esc(k.color)}">
         <span class="row-icon kid-dot">${pic(k.avatar)}</span>
-        <span class="row-main"><b>${esc(k.name)}</b><small>⭐ ${balance(k.id)} · ${k.pictureMode ? 'Pictures only' : 'Pictures and words'}</small></span>
-        <button class="btn btn-soft" data-action="editKid" data-id="${esc(k.id)}">Edit</button>
+        <span class="row-main"><b>${esc(k.name)}</b><small>⭐ ${balance(k.id)} · ${{ none: 'Pictures only', short: 'Pictures and one short word', all: 'Pictures and words' }[k.words]}</small></span>
+        <button class="btn btn-soft" data-action="editKid" data-id="${esc(k.id)}" aria-label="Edit ${esc(k.name)}">Edit</button>
       </div>`).join('');
     return `${state.kids.length ? '' : setupHint()}
       <div class="list">${rows}</div>
@@ -592,14 +653,16 @@
       const list = state.tasks.filter((t) => t.kind === kind);
       return `<h3 class="ph">${title}</h3><div class="list">${list.map((t) => `
         <div class="row"><span class="row-icon">${pic(t.icon)}</span>
-          <span class="row-main"><b>${esc(t.title)}</b><small>${kidScope(t)}</small></span>
+          <span class="row-main"><b>${esc(t.title)}</b><small>${kidScope(t)} · ${t.once ? 'Once a day' : 'Any number of times'}</small></span>
           <span class="row-pts">⭐ ${t.points}</span>
-          <button class="btn btn-soft" data-action="editTask" data-id="${esc(t.id)}">Edit</button></div>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
+          <button class="btn btn-soft" data-action="editTask" data-id="${esc(t.id)}" aria-label="Edit ${esc(t.title)}">Edit</button></div>`).join('') || '<p class="muted">None yet.</p>'}</div>`;
     };
-    return `${section('chore', '🧹 Chores')}
-      <div class="actions"><button class="btn btn-primary" data-action="editTask" data-kind="chore">➕ Add chore</button></div>
-      ${section('behaviour', '💛 Good behaviours')}
-      <div class="actions"><button class="btn btn-primary" data-action="editTask" data-kind="behaviour">➕ Add good behaviour</button></div>
+    const many = state.tasks.filter((t) => t.kind === 'chore' && !t.once).length;
+    return `${section('chore', '🧹 Jobs')}
+      <div class="actions"><button class="btn btn-primary" data-action="editTask" data-kind="chore">➕ Add a job</button>
+      ${many > 1 ? `<button class="btn btn-soft" data-action="allOnce">Make all jobs once a day</button>` : ''}</div>
+      ${section('behaviour', '💛 Kind and helpful')}
+      <div class="actions"><button class="btn btn-primary" data-action="editTask" data-kind="behaviour">➕ Add something kind</button></div>
       <div class="actions"><button class="btn btn-soft" data-action="starter" data-what="tasks">✨ Add starter ideas</button></div>`;
   }
 
@@ -611,7 +674,7 @@
         <div class="row"><span class="row-icon">${pic(r.icon)}</span>
           <span class="row-main"><b>${esc(r.title)}</b><small>${kidScope(r)}</small></span>
           <span class="row-pts">⭐ ${r.cost}</span>
-          <button class="btn btn-soft" data-action="editReward" data-id="${esc(r.id)}">Edit</button></div>`).join('') || '<p class="muted">None yet.</p>'}</div>
+          <button class="btn btn-soft" data-action="editReward" data-id="${esc(r.id)}" aria-label="Edit ${esc(r.title)}">Edit</button></div>`).join('') || '<p class="muted">None yet.</p>'}</div>
       <div class="actions"><button class="btn btn-primary" data-action="editReward">➕ Add reward</button>
       <button class="btn btn-soft" data-action="starter" data-what="rewards">✨ Add starter ideas</button></div>`;
   }
@@ -622,15 +685,15 @@
     const kid = kidById(view.adjustKid);
     const picker = state.kids.map((k) => `
       <button class="chip ${k.id === kid.id ? 'active' : ''}" style="--kid:${esc(k.color)}" data-action="adjustKid" data-id="${esc(k.id)}">${pic(k.avatar)} ${esc(k.name)}</button>`).join('');
-    return `<h3 class="ph">± Add or take off stars</h3>
+    return `<h3 class="ph">⭐ Add or take off stars</h3>
       <div class="chips">${picker}</div>
       <p class="big-balance">${pic(kid.avatar)} ⭐ <b data-testid="adjust-balance">${balance(kid.id)}</b></p>
       <form class="adjust-form" data-form="adjust">
         <label class="field"><span>How many stars</span>
           <span class="stepper"><button type="button" class="btn btn-soft" data-step="-1" aria-label="Less">−</button>
-          <input type="number" name="amount" min="1" max="1000" value="1" inputmode="numeric">
+          <input type="number" name="amount" min="1" max="1000" value="${esc(view.adjust.amount)}" inputmode="numeric">
           <button type="button" class="btn btn-soft" data-step="1" aria-label="More">+</button></span></label>
-        <label class="field"><span>Reason (optional)</span><input type="text" name="reason" maxlength="60" placeholder="e.g. Helped with the shopping"></label>
+        <label class="field"><span>Reason (optional)</span><input type="text" name="reason" maxlength="60" value="${esc(view.adjust.reason)}" placeholder="e.g. Helped with the shopping"></label>
         <div class="actions">
           <button type="submit" class="btn btn-no" name="dir" value="minus">➖ Take off</button>
           <button type="submit" class="btn btn-ok" name="dir" value="plus">➕ Add bonus</button>
@@ -662,7 +725,7 @@
         <span class="row-icon">${kid ? pic(kid.avatar) : '❔'}</span><span class="row-icon">${pic(e.icon || '⭐')}</span>
         <span class="row-main"><b>${esc(e.label || typeLabel)}</b><small>${typeLabel} · ${kid ? esc(kid.name) : 'Removed child'} · ${fmtTime(e.ts)}</small></span>
         <span class="row-pts ${e.points < 0 ? 'neg' : ''}">${e.points > 0 ? '+' : ''}${e.points}</span>
-        <button class="btn btn-soft btn-small" data-action="undo" data-id="${esc(e.id)}" aria-label="Undo">↩︎ Undo</button></div>`;
+        <button class="btn btn-soft btn-small" data-action="undo" data-id="${esc(e.id)}" aria-label="Undo ${esc(e.label || typeLabel)}">↩︎ Undo</button></div>`;
     }).join('');
     return `<div class="week-nav">
         <button class="btn btn-soft" data-action="week" data-dir="-1" aria-label="Previous week">◀</button>
@@ -680,14 +743,13 @@
       <div class="actions"><button class="btn btn-primary" data-action="parentTab" data-tab="help">📖 How to use Family Rewards</button></div>
       <h3 class="ph">💾 Backup</h3>
       <p data-testid="settings-last-backup"><b>${lastBackupText()}</b></p>
-      <p class="muted">Everything lives only on this device. A backup file keeps your kids, chores, rewards, history and PIN safe if the iPad is reset or replaced. Keep it somewhere private, like iCloud Drive or Google Drive.</p>
+      <p class="muted">Everything lives only on this device. A backup file keeps your kids, jobs, rewards, history and PIN safe if the iPad is reset or replaced. Keep it somewhere private, like iCloud Drive or Google Drive.</p>
       <div class="actions">
         <button class="btn btn-primary" data-action="exportBackup">💾 Export backup</button>
         <button class="btn btn-soft" data-action="importBackup">📂 Import backup</button>
-        <input type="file" id="import-file" accept=".json,application/json" hidden>
       </div>
       <h3 class="ph">🔔 Celebration sound</h3>
-      <p class="muted">A short chime with the confetti when you approve a job or a reward is unlocked.</p>
+      <p class="muted">A short chime when a child’s new stars arrive, or a reward is unlocked.</p>
       <div class="actions"><button class="btn ${state.settings.sound ? 'btn-primary' : 'btn-soft'}" data-action="toggleSound" data-testid="sound-toggle" aria-pressed="${state.settings.sound}">${state.settings.sound ? '🔔 Sound is on' : '🔕 Sound is off'}</button></div>
       <h3 class="ph">🔒 PIN</h3>
       <div class="actions"><button class="btn btn-soft" data-action="changePin">Change PIN</button></div>
@@ -710,37 +772,41 @@
       <p class="muted">A quick guide for grown-ups. Tap a topic to open it.</p>
       ${sec('🚀', 'Quick start', `<ol>
         <li>On <b>Kids</b>, add each child with a picture and colour.</li>
-        <li>On <b>Chores</b>, add chores and good behaviours with stars, or tap <b>Add starter ideas</b>.</li>
+        <li>On <b>Jobs</b>, add jobs, and kind and helpful things, with stars, or tap <b>Add starter ideas</b>.</li>
         <li>On <b>Rewards</b>, add rewards with a star price.</li>
         <li>Tap <b>Lock</b>, then hand over the iPad. Kids tap their own picture to start.</li></ol>`, true)}
-      ${sec('🧒', 'Kids and pictures-only mode', `<ul>
+      ${sec('🧒', 'Kids, and how many words they see', `<ul>
         <li>Each child gets a name, a picture and a colour. Their name stays on this device.</li>
-        <li>Tick <b>Pictures only</b> for a child who can’t read yet. Their screens then show big pictures and stars with no words.</li>
+        <li><b>Words on their screens</b> has three settings. <b>Pictures only</b> is for a child who can’t read yet. <b>One short word</b> adds a big, simple word under each picture for a child who is starting to read. You can set the word yourself when you edit a job or reward.</li>
         <li>For a picture that isn’t in the grid, type any emoji in the box under it. Tapping a picture in the grid clears the box, and the big preview shows what will be saved.</li>
-        <li>Removing a child also removes their stars and history, and any chores or rewards set only for them.</li></ul>`)}
-      ${sec('🧹', 'Chores and good behaviours', `<ul>
-        <li><b>Chores</b> are jobs, like making the bed. <b>Good behaviours</b> are things like being kind or good listening.</li>
+        <li>Removing a child also removes their stars and history, and any jobs or rewards set only for them.</li></ul>`)}
+      ${sec('🧹', 'Jobs, and kind and helpful things', `<ul>
+        <li><b>Jobs</b> are things like making the bed. <b>Kind and helpful</b> is for things like sharing or good listening.</li>
+        <li><b>How often?</b> sets whether something can be done once a day or any number of times. New jobs start as once a day. Jobs from before version 1.3 stay at any number of times until you change them, one by one or with <b>Make all jobs once a day</b>.</li>
         <li>Each one is worth 1 to 100 stars. Small numbers (1 to 5) show as rows of stars, which is easier for little ones to count.</li>
         <li>Use <b>Who is it for?</b> to show an item to only one child, for example harder jobs for an older child.</li>
-        <li>Deleting a chore keeps any stars already earned from it.</li></ul>`)}
+        <li>Deleting a job keeps any stars already earned from it.</li></ul>`)}
       ${sec('✅', 'Claiming and approving', `<ul>
-        <li>A child taps a chore and then 👍 to say they did it. It shows ⏳ until a grown-up checks it.</li>
-        <li>Approve from the child’s screen with the 🔒✅ button at the bottom, or from the <b>Approvals</b> tab. Both need the PIN.</li>
-        <li>✅ gives the stars and a celebration. ✖️ declines it with no stars and nothing is recorded.</li>
-        <li>When an approval means a child can now afford a reward, you get a bigger celebration with that reward’s picture.</li>
+        <li>A child taps a job and then 👍 to say they did it. It shows ⏳ until a grown-up checks it.</li>
+        <li>Approve from the child’s screen with the 🔒 button at the bottom, or from the <b>Approvals</b> tab. Both need the PIN.</li>
+        <li><b>Approve</b> gives the stars. The child sees them arrive, with confetti, the next time they open their screen, or straight away if you approve on their screen.</li>
+        <li><b>Not yet</b> gives no stars, and the child sees a small 🔁 on that job for the rest of the day. Tapped it by mistake? <b>Undo</b> shows for a few seconds.</li>
+        <li>An approved job shows a green ✓ until the end of the day.</li>
+        <li>When new stars mean a child can now afford a reward, they get a bigger celebration with that reward’s picture.</li>
         <li>Turn on <b>Celebration sound</b> in Settings for a short chime too. It follows the iPad’s volume and silent switch.</li>
-        <li>A child can have only one claim waiting for each chore. Once it’s approved or declined, they can claim it again.</li>
-        <li>Tapped a chore by mistake? While it still shows ⏳, the child can tap it again and choose ↩️ to take it back. No PIN is needed, because no stars change.</li></ul>`)}
+        <li>A child can have only one claim waiting for each job.</li>
+        <li>Tapped a job by mistake? While it still shows ⏳, the child can tap it again and choose ↩️ to take it back. No PIN is needed, because no stars change.</li></ul>`)}
       ${sec('🎁', 'Rewards shop', `<ul>
-        <li>Kids can look at the rewards any time. The progress bar on their screen shows how close they are to the next one.</li>
+        <li>Kids can look at the rewards any time. The number on the Rewards tab is how many they can have now, and those have a gold edge.</li>
+        <li>To save for something, a child taps a reward they can’t afford yet and then 🎯. The bar at the top follows that reward until they get it.</li>
         <li>When they have enough stars, they tap the reward, then a grown-up enters the PIN and confirms. The stars are taken off.</li>
         <li>Nothing in the app costs real money, and kids can’t swap stars without the PIN.</li></ul>`)}
-      ${sec('±', 'Adding or taking off stars', `<ul>
-        <li>On <b>Points</b>, pick a child, choose how many stars and add a reason if you like.</li>
+      ${sec('⭐', 'Adding or taking off stars', `<ul>
+        <li>On <b>Stars</b>, pick a child, choose how many stars and add a reason if you like.</li>
         <li><b>Add bonus</b> gives extra stars. <b>Take off</b> removes stars and asks you to confirm.</li>
         <li>Stars can’t go below zero. Taking off stars is only possible in grown-up mode.</li></ul>`)}
       ${sec('🔥', 'Streaks and the week', `<ul>
-        <li>The 🔥 number is how many days in a row the child has had at least one approved job or behaviour. It goes by the day they claimed it, so approving later in the evening still counts.</li>
+        <li>The 🔥 number is how many days in a row the child has had at least one thing approved. It goes by the day they claimed it, so approving later in the evening still counts.</li>
         <li>A streak stays alive until the end of today, so a child doesn’t lose it first thing in the morning.</li>
         <li>The 📅 tab on a child’s screen shows the stars they earned each day this week.</li></ul>`)}
       ${sec('📅', 'History and undo', `<ul>
@@ -749,7 +815,7 @@
         <li>Use ◀ and ▶ to see earlier weeks.</li>
         <li><b>Undo</b> removes one entry and updates that child’s stars. Use it if something was approved by mistake.</li></ul>`)}
       ${sec('💾', 'Backups and moving to a new device', `<ul>
-        <li>Everything is saved only on this device. A backup is a single file with all kids, chores, rewards, history and the PIN.</li>
+        <li>Everything is saved only on this device. A backup is a single file with all kids, jobs, rewards, history and the PIN.</li>
         <li><b>Export backup</b> in Settings. On iPad, choose <b>Save to Files</b> (for example to iCloud Drive). The file is named with today’s date.</li>
         <li>The top of grown-up mode shows when you last backed up, and reminds you after 7 days. Where the file downloads instead of using the Share menu, the app asks whether it saved and only counts it if you say yes.</li>
         <li><b>Import backup</b> replaces everything on this device with the file, including the PIN. It always asks first.</li>
@@ -758,7 +824,8 @@
       ${sec('🔒', 'PIN and safety', `<ul>
         <li>The PIN protects grown-up mode, approvals, rewards and taking off stars. It’s stored only as a scrambled code (a hash), never as the number itself.</li>
         <li>After 5 wrong tries the PIN pad pauses for 30 seconds, and longer after more wrong tries.</li>
-        <li>Grown-up mode locks by itself after 3 minutes without a tap, or when you leave the app.</li>
+        <li>Grown-up mode locks by itself after 3 minutes without a tap, or when you leave the app. If a form was open, it comes back when you unlock, for up to 30 minutes.</li>
+        <li>The pad checks your PIN as soon as the last number is in.</li>
         <li>To change the PIN, use <b>Change PIN</b> in Settings.</li>
         <li>Set a <b>recovery question</b> in Settings. If the PIN is forgotten, tap <b>Forgot PIN?</b> on the PIN pad, answer it and choose a new PIN. Pick a question the kids can’t answer. Wrong answers count as wrong PIN tries.</li>
         <li>There’s no PIN reset, so kids can’t get around it. Write the PIN down somewhere the kids won’t find it. A backup brings back the PIN it was saved with.</li>
@@ -782,16 +849,49 @@
   function openModal(html, { dismissable = true, cls = '' } = {}) {
     const wrap = document.createElement('div');
     wrap.className = 'modal-backdrop';
-    wrap.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>`;
+    wrap.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
+    const box = wrap.firstElementChild;
+    // The dialog is named after its own title, even when pictures-only mode hides the words.
+    const title = $('h2, .pin-title', box);
+    if (title) { title.id = title.id || 'dlg-' + uid(); box.setAttribute('aria-labelledby', title.id); }
+    if (!$('#modal-root').children.length) opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : lastTapped;
     $('#modal-root').appendChild(wrap);
     document.body.classList.add('modal-open');
+    syncModals();
+    box.focus({ preventScroll: true });
     if (dismissable) wrap.addEventListener('click', (e) => { if (e.target === wrap) wrap.remove(); });
     return wrap;
   }
+  // Only the top dialog can be reached by touch, keyboard or screen reader. When the last one closes, the focus goes back
+  // to the button that opened it (or its redrawn copy).
+  let opener = null;
+  let lastTapped = null; // iPads don't focus a button when it's tapped, so remember it here
+  document.addEventListener('click', (e) => { const b = e.target.closest('#app [data-action]'); if (b) lastTapped = b; }, true);
+  function syncModals() {
+    const open = [...$('#modal-root').children];
+    $('#app').inert = open.length > 0;
+    open.forEach((m, i) => { m.inert = i < open.length - 1; });
+    return open;
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const top = $('#modal-root').lastElementChild;
+    if (!top || $('.pin', top)) return; // the PIN pad has its own keys
+    const out = $('[data-r="0"], [data-m="cancel"], [data-m="close"]', top) || $('[data-r="1"]', top);
+    if (out) out.click();
+  });
   const closeAllModals = () => { $('#modal-root').innerHTML = ''; };
   // Unlock page scrolling once the last modal is gone, however it was closed.
-  new MutationObserver(() => {
-    document.body.classList.toggle('modal-open', !!$('#modal-root').children.length);
+  new MutationObserver((changes) => {
+    const open = syncModals();
+    document.body.classList.toggle('modal-open', open.length > 0);
+    if (!changes.some((c) => c.removedNodes.length)) return;
+    if (open.length) { open[open.length - 1].firstElementChild.focus({ preventScroll: true }); return; }
+    if (!opener) return;
+    const d = opener.dataset || {};
+    const back = opener.isConnected ? opener : [...document.querySelectorAll('#app [data-action]')].find((x) => x.dataset.action === d.action && x.dataset.id === d.id);
+    opener = null;
+    if (back && back.focus && back !== document.body) back.focus({ preventScroll: true });
   }).observe(document.getElementById('modal-root'), { childList: true });
   // Size modals to the part of the screen above the on-screen keyboard (iPad Safari doesn't do this itself).
   function fitViewport() {
@@ -814,30 +914,35 @@
   window.addEventListener('resize', fitViewport);
   fitViewport();
 
-  function confirmDialog({ icon = '❓', title, text = '', yes = 'Yes', no = 'Cancel', danger = false, pictures = false }) {
+  /** Asks a question. `visual` always shows, even in pictures-only mode, so put anything a child needs to see there.
+   *  Resolves true for yes, false for no, or 'extra' for the optional third button. */
+  function confirmDialog({ icon = '❓', title, word = '', text = '', visual = '', yes = 'Yes', no = 'Cancel', extra = '', yesLabel = '', noLabel = '', danger = false, cls = '' }) {
     return new Promise((resolve) => {
       const wrap = openModal(`
-        <div class="dialog ${pictures ? 'pictures' : ''}">
+        <div class="dialog ${cls}">
           <div class="dialog-icon">${icon}</div>
-          ${title ? `<h2 class="lbl">${title}</h2>` : ''}
+          ${title ? `<h2 class="lbl">${title}</h2>` : ''}${word ? `<p class="word dialog-word">${word}</p>` : ''}
+          ${visual ? `<div class="dialog-visual">${visual}</div>` : ''}
           ${text ? `<p class="lbl">${text}</p>` : ''}
           <div class="actions">
-            ${no ? `<button class="btn btn-soft" data-r="0">${no}</button>` : ''}
-            <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-r="1">${yes}</button>
+            ${no ? `<button class="btn btn-soft" data-r="0"${noLabel ? ` aria-label="${noLabel}"` : ''}>${no}</button>` : ''}
+            ${extra ? `<button class="btn btn-soft" data-r="extra">${extra}</button>` : ''}
+            <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-r="1"${yesLabel ? ` aria-label="${yesLabel}"` : ''}>${yes}</button>
           </div>
         </div>`, { dismissable: false });
       wrap.addEventListener('click', (e) => {
         const b = e.target.closest('[data-r]');
         if (!b) return;
         wrap.remove();
-        resolve(b.dataset.r === '1');
+        resolve(b.dataset.r === 'extra' ? 'extra' : b.dataset.r === '1');
       });
     });
   }
 
-  /** Number pad. verify(pin) returns true to accept or an error string. Resolves with the PIN or null. */
+  /** Number pad. verify(pin) returns true to accept or an error string. Resolves with the PIN or null.
+   *  With `len`, the PIN is checked as soon as that many numbers are in, so nobody has to tap ✓. */
   const FORGOT = Symbol('forgot');
-  function pinPad({ title, subtitle = '', verify, forgot = false }) {
+  function pinPad({ title, subtitle = '', verify, forgot = false, len = 0 }) {
     return new Promise((resolve) => {
       let pin = '';
       let busy = false;
@@ -854,7 +959,7 @@
       const dots = $('.pin-dots', wrap);
       const msg = $('.pin-msg', wrap);
       const draw = () => {
-        const slots = Math.max(4, pin.length);
+        const slots = Math.max(len || 4, pin.length);
         dots.innerHTML = Array.from({ length: slots }, (_, i) => `<span class="dot ${i < pin.length ? 'on' : ''}"></span>`).join('');
       };
       const shake = () => { const p = $('.pin', wrap); p.classList.remove('shake'); void p.offsetWidth; p.classList.add('shake'); };
@@ -879,11 +984,12 @@
         else if (pin.length < 6) pin += k;
         msg.textContent = '';
         draw();
+        if (len && k !== 'back' && pin.length === len) submit();
       }
       const onKey = (e) => {
         if (/^[0-9]$/.test(e.key)) press(e.key);
         else if (e.key === 'Backspace') press('back');
-        else if (e.key === 'Enter') press('ok');
+        else if (e.key === 'Enter') { e.preventDefault(); press('ok'); }
         else if (e.key === 'Escape' && !busy) done(null);
       };
       document.addEventListener('keydown', onKey);
@@ -901,10 +1007,15 @@
     const r = await pinPad({
       title,
       forgot: !!state.recovery,
+      len: state.pin.len || 0,
       verify: async (pin) => {
         const lock = getLock();
         if (lock.until > Date.now()) return lockMessage(lock.until);
-        if (await checkPin(pin)) { setLock({ fails: 0, until: 0 }); return true; }
+        if (await checkPin(pin)) {
+          setLock({ fails: 0, until: 0 });
+          if (!state.pin.len) { state.pin.len = pin.length; save(); } // PINs set before 1.3.0 didn't note their length
+          return true;
+        }
         const until = noteFailure();
         return until ? lockMessage(until) : 'That’s not right. Try again.';
       }
@@ -1000,14 +1111,33 @@
     return pinPad({ title: 'Type the same PIN again', verify: async (p) => (p === first ? true : 'Those didn’t match. Try again, or Cancel to start over.') });
   }
 
-  function toast(text, kind = '') {
+  /** A short message at the bottom. `act` adds a button, such as Undo, and keeps the message up for longer. */
+  function toast(text, kind = '', act = null) {
+    document.querySelectorAll('.toast').forEach((x) => x.remove());
     const t = document.createElement('div');
     t.className = `toast ${kind}`;
-    t.textContent = text;
+    const words = document.createElement('span');
+    words.textContent = text;
+    t.appendChild(words);
+    if (act) {
+      t.classList.add('has-btn');
+      const b = document.createElement('button');
+      b.className = 'toast-btn';
+      b.textContent = act.label;
+      b.addEventListener('click', () => { t.remove(); act.fn(); });
+      t.appendChild(b);
+    }
     document.body.appendChild(t);
+    say(text);
     setTimeout(() => t.classList.add('show'), 10);
-    setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 400); }, 2600);
+    setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 400); }, act ? 8000 : 2600);
   }
+  // Screen readers hear short messages from here, rather than the whole screen each time it's redrawn.
+  const live = document.createElement('div');
+  live.className = 'sr-only';
+  live.setAttribute('role', 'status');
+  document.body.appendChild(live);
+  function say(text) { live.textContent = ''; setTimeout(() => { live.textContent = text; }, 50); }
 
   // ---------- celebration ----------
   // A short chime made on the fly with Web Audio (no sound files). Only plays when a grown-up turns it on in Settings.
@@ -1063,66 +1193,105 @@
     }
   }
 
-  // ---------- data changes ----------
-  // Rewards a child couldn't afford before an approval but can now. Used to celebrate a reward being unlocked.
-  let justUnlocked = [];
-  const affordable = (kid) => state.rewards.filter((r) => forKid(r, kid) && balance(kid.id) >= r.cost).map((r) => r.id);
-  function celebrateApproval(big = false) {
-    const u = justUnlocked;
-    justUnlocked = [];
-    if (u.length) {
-      const { kid, reward } = u[u.length - 1];
-      celebrate(true, reward.icon);
-      toast(`🎉 ${kid.name} can get ${reward.title} now!`);
-    } else celebrate(big, big ? '🎉' : '⭐');
+  /** A claimed job flies down to the waiting bar. No confetti: the stars haven't arrived yet. */
+  function flySent(icon) {
+    if (reducedMotion()) return;
+    const el = document.createElement('div');
+    el.className = 'sent';
+    el.innerHTML = pic(icon);
+    $('#confetti-root').appendChild(el);
+    setTimeout(() => el.remove(), 900);
   }
+
+  /** The child watches newly approved stars arrive: confetti, and the number counts up. */
+  function landStars(kidId) {
+    const kid = kidById(kidId);
+    if (!kid || view.screen !== 'kid' || view.kidId !== kidId) return;
+    const fresh = unseenFor(kidId);
+    if (!fresh.length) return;
+    const from = shownBalance(kidId);
+    const barFrom = $('.goal-fill') ? $('.goal-fill').style.width : null;
+    state.unseen = state.unseen.filter((id) => !fresh.some((e) => e.id === id));
+    save();
+    render();
+    const to = balance(kidId);
+    if (to <= from) return;
+    const unlocked = state.rewards.filter((r) => forKid(r, kid) && r.cost > from && r.cost <= to).sort((a, b) => a.cost - b.cost);
+    const best = unlocked.find((r) => r.id === kid.goalId) || unlocked[unlocked.length - 1];
+    celebrate(!!best || to - from >= 5, best ? best.icon : '⭐');
+    if (best && !$('.toast-btn')) toast(kid.words === 'none' ? `🎉 ${best.title}!` : `🎉 You can get ${best.title} now!`);
+    else say(`${starCount(to - from)} arrived`);
+    if (reducedMotion()) return;
+    const nums = [...document.querySelectorAll('.kid-top [data-bal]')];
+    const fill = $('.goal-fill');
+    if (fill && barFrom) { const end = fill.style.width; fill.style.width = barFrom; void fill.offsetWidth; fill.style.width = end; }
+    const steps = Math.min(to - from, 20);
+    nums.forEach((n) => { n.textContent = from; });
+    for (let i = 1; i <= steps; i++) {
+      setTimeout(() => nums.forEach((n) => { n.textContent = Math.round(from + ((to - from) * i) / steps); }), 300 + i * (900 / steps));
+    }
+  }
+
+  // ---------- data changes ----------
   function approveClaim(claimId) {
     const c = state.claims.find((x) => x.id === claimId);
     if (!c) return false;
-    const kidBefore = kidById(c.kidId);
-    const before = kidBefore ? affordable(kidBefore) : [];
     const t = taskById(c.taskId);
     state.claims = state.claims.filter((x) => x.id !== claimId);
     if (!t || !kidById(c.kidId)) { save(); return false; }
-    state.ledger.push({ id: uid(), kidId: c.kidId, type: 'earn', points: t.points, ts: Date.now(), doneAt: c.ts, label: t.title, icon: t.icon, refId: t.id });
+    const id = uid();
+    state.ledger.push({ id, kidId: c.kidId, type: 'earn', points: t.points, ts: Date.now(), doneAt: c.ts, label: t.title, icon: t.icon, refId: t.id });
+    state.unseen.push(id);
+    clearRetry(c.kidId, c.taskId);
     save();
-    const kid = kidById(c.kidId);
-    affordable(kid).filter((id) => !before.includes(id)).forEach((id) => justUnlocked.push({ kid, reward: rewardById(id) }));
     return true;
   }
+  /** "Not yet": the claim goes, the child sees a gentle "try again" today, and the grown-up can undo it for a few seconds. */
   function rejectClaim(claimId) {
+    const c = state.claims.find((x) => x.id === claimId);
+    if (!c) return;
+    const kid = kidById(c.kidId);
+    const t = taskById(c.taskId);
     state.claims = state.claims.filter((x) => x.id !== claimId);
+    clearRetry(c.kidId, c.taskId);
+    state.retry = state.retry.filter((x) => dayKey(x.ts) === dayKey(Date.now()));
+    state.retry.push({ kidId: c.kidId, taskId: c.taskId, ts: Date.now() });
     save();
+    if (!kid || !t) return;
+    toast(`Not yet: ${t.title}, ${kid.name}`, '', { label: 'Undo', fn: () => {
+      clearRetry(c.kidId, c.taskId);
+      if (kidById(c.kidId) && taskById(c.taskId) && !state.claims.some((x) => x.kidId === c.kidId && x.taskId === c.taskId)) state.claims.push(c);
+      save();
+      render();
+      if (redrawSheet) redrawSheet();
+      say('Undone. It’s waiting again.');
+    } });
   }
+  let redrawSheet = null; // redraws the approval sheet while it's open
 
   async function kidApprovalSheet(kid) {
     const ok = await askPin('Grown-up check');
     if (!ok) return;
+    const close = () => { redrawSheet = null; wrap.remove(); render(); landStars(kid.id); };
     const draw = () => {
       const list = pendingFor(kid.id);
-      if (!list.length) { wrap.remove(); render(); return; }
+      if (!list.length) { close(); return; }
       $('.sheet-body', wrap).innerHTML = list.map(claimRow).join('');
     };
     const wrap = openModal(`<div class="sheet"><h2>${pic(kid.avatar)} ${esc(kid.name)}: check jobs</h2><div class="sheet-body list"></div>
-      <div class="actions"><button class="btn btn-soft" data-m="close">Done</button><button class="btn btn-primary" data-m="all">✅ Approve all</button></div></div>`, { dismissable: false });
+      <div class="actions"><button class="btn btn-soft" data-m="close">Done</button><button class="btn btn-primary" data-m="all">✓ Approve all</button></div></div>`, { dismissable: false });
     wrap.addEventListener('click', (e) => {
       const b = e.target.closest('[data-action],[data-m]');
       if (!b) return;
       e.stopPropagation();
-      if (b.dataset.m === 'close') { wrap.remove(); render(); return; }
-      if (b.dataset.m === 'all') {
-        let n = 0;
-        pendingFor(kid.id).forEach((c) => { if (approveClaim(c.id)) n++; });
-        if (n) celebrateApproval(true);
-        wrap.remove();
-        render();
-        return;
-      }
-      if (b.dataset.action === 'approve') { if (approveClaim(b.dataset.id)) celebrateApproval(); }
+      if (b.dataset.m === 'close') { close(); return; }
+      if (b.dataset.m === 'all') { pendingFor(kid.id).forEach((c) => approveClaim(c.id)); close(); return; }
+      if (b.dataset.action === 'approve') approveClaim(b.dataset.id);
       if (b.dataset.action === 'reject') rejectClaim(b.dataset.id);
       render();
       draw();
     });
+    redrawSheet = draw;
     draw();
   }
 
@@ -1130,11 +1299,13 @@
     const kid = kidById(view.kidId);
     const t = taskById(taskId);
     if (!kid || !t) return;
+    const cls = kidClass(kid);
+    const word = esc(shortWord(t));
     const waiting = pendingFor(kid.id).find((c) => c.taskId === taskId);
     if (waiting) {
       // Kids can take back a claim they tapped by mistake, as long as a grown-up hasn't checked it yet.
-      const keep = await confirmDialog({ icon: `${pic(t.icon)}⏳`, title: 'Waiting for a grown-up', text: 'Tapped it by mistake? You can take it back.',
-        yes: '⏳<span class="lbl"> Keep it</span>', no: '↩️<span class="lbl"> Take it back</span>', pictures: kid.pictureMode });
+      const keep = await confirmDialog({ icon: `${pic(t.icon)}⏳`, title: 'Waiting for a grown-up', word, text: 'Tapped it by mistake? You can take it back.',
+        yes: `⏳ ${lbl('Keep it', 'keep')}`, no: `↩️ ${lbl('Take it back', 'undo')}`, yesLabel: 'Keep it', noLabel: 'Take it back', cls });
       if (!keep && state.claims.some((c) => c.id === waiting.id)) {
         state.claims = state.claims.filter((c) => c.id !== waiting.id);
         save();
@@ -1143,46 +1314,65 @@
       }
       return;
     }
-    const yes = await confirmDialog({ icon: pic(t.icon), title: `Did you do “${esc(t.title)}”?`, text: starsHtml(t.points), yes: '👍 Yes!', no: '✖️', pictures: kid.pictureMode });
+    if (t.once && doneToday(kid.id, t.id)) {
+      await confirmDialog({ icon: `${pic(t.icon)}<span class="done-mark done-big">✓</span>`, title: 'Done for today!', word, visual: starsHtml(t.points), text: 'You can do it again tomorrow.',
+        yes: `🌟 ${lbl('Great', 'great')}`, no: '', yesLabel: 'Great', cls });
+      return;
+    }
+    const yes = await confirmDialog({ icon: pic(t.icon), title: `Did you do “${esc(t.title)}”?`, word, visual: starsHtml(t.points), yes: `👍 ${lbl('Yes!', 'yes')}`, no: '✖️', yesLabel: 'Yes', noLabel: 'No', cls });
     if (!yes) return;
     state.claims.push({ id: uid(), kidId: kid.id, taskId: t.id, ts: Date.now() });
+    clearRetry(kid.id, t.id);
     save();
     render();
-    celebrate(false, '👍');
+    flySent(t.icon);
+    say('Sent. Waiting for a grown-up.');
   }
 
   async function rewardTap(rewardId) {
     const kid = kidById(view.kidId);
     const r = rewardById(rewardId);
     if (!kid || !r) return;
+    const cls = kidClass(kid);
+    const word = esc(shortWord(r));
     const bal = balance(kid.id);
     if (bal < r.cost) {
       const need = r.cost - bal;
-      await confirmDialog({ icon: pic(r.icon), title: esc(r.title), text: `<span class="need">⭐ ${bal} / ${r.cost}</span><br>${need} more stars to go!`, yes: '👍', no: '', pictures: kid.pictureMode });
+      const mine = kid.goalId === r.id;
+      const pick = await confirmDialog({ icon: pic(r.icon), title: esc(r.title), word, visual: starProgress(bal, r.cost), text: `${need} more ${need === 1 ? 'star' : 'stars'} to go!${mine ? ' You’re saving for this.' : ''}`,
+        yes: `🧹 ${lbl('See jobs', 'jobs')}`, no: '✖️', extra: mine ? '' : `🎯 ${lbl('Save for this', 'save')}`, yesLabel: 'See jobs', noLabel: 'Close', cls });
+      if (pick === 'extra') { kid.goalId = r.id; save(); render(); say(`Saving for ${r.title}`); }
+      else if (pick) { view.kidPanel = 'tasks'; render(); window.scrollTo(0, 0); }
       return;
     }
-    const want = await confirmDialog({ icon: pic(r.icon), title: `${esc(r.title)} for ⭐ ${r.cost}?`, text: 'Ask a grown-up to unlock it.', yes: '🔒 Grown-up', no: '✖️', pictures: kid.pictureMode });
+    const want = await confirmDialog({ icon: pic(r.icon), title: `${esc(r.title)} for ⭐ ${r.cost}?`, word, visual: `<span class="price-tag">⭐ ${r.cost}</span>`, text: 'Ask a grown-up to unlock it.', yes: `🔒 ${lbl('Grown-up')}`, no: '✖️', yesLabel: 'Ask a grown-up', noLabel: 'Close', cls });
     if (!want) return;
     if (!(await askPin('Unlock a reward'))) return;
-    const sure = await confirmDialog({ icon: pic(r.icon), title: `Swap ⭐ ${r.cost} for ${esc(r.title)}?`, text: `${esc(kid.name)} will have ⭐ ${bal - r.cost} left.`, yes: '✅ Give reward', no: 'Not now' });
+    const sure = await confirmDialog({ icon: pic(r.icon), title: `Swap ⭐ ${r.cost} for ${esc(r.title)}?`, text: `${esc(kid.name)} will have ⭐ ${bal - r.cost} left.`, yes: '✓ Give reward', no: 'Not now' });
     if (!sure) return;
     if (balance(kid.id) < r.cost) return;
     state.ledger.push({ id: uid(), kidId: kid.id, type: 'redeem', points: -r.cost, ts: Date.now(), doneAt: Date.now(), label: r.title, icon: r.icon, refId: r.id });
+    if (kid.goalId === r.id) kid.goalId = null; // they've got it, so the bar goes back to the next one
     save();
     render();
     celebrate(true, r.icon);
   }
 
   // ---------- forms ----------
-  function iconPicker(name, icons, current) {
+  /** The chosen picture always shows; the grid opens when it's tapped, so it doesn't push everything else down. */
+  function iconPicker(name, icons, current, open) {
     const inList = icons.includes(current);
-    return `<div class="icon-preview" data-preview="${name}" aria-live="polite">${pic(current || '⭐')}</div>
+    return `<details class="pick" ${open ? 'open' : ''}><summary><span class="icon-preview" data-preview="${name}">${pic(current || '⭐')}</span><span>Change the picture</span></summary>
       <div class="icon-grid">${icons.map((ic) => `
       <label class="icon-opt"><input type="radio" name="${name}" value="${esc(ic)}" ${inList && ic === current ? 'checked' : ''}><span>${pic(ic)}</span></label>`).join('')}</div>
       <label class="field"><span>Or type your own emoji</span>
         <input type="text" name="${name}Custom" data-custom-for="${name}" maxlength="40" value="${!inList && current ? esc(current) : ''}"
           autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="Tap here, then 😀 or 🌐 on the keyboard">
-        <small class="muted">Only the first emoji is used. Tapping a picture above clears this box.</small></label>`;
+        <small class="muted">Only the first emoji is used. Tapping a picture above clears this box.</small></label></details>`;
+  }
+  function wordField(item) {
+    return `<label class="field"><span>One short word (optional)</span><input type="text" name="word" maxlength="12" value="${item ? esc(item.word || STARTER_WORDS[item.title] || '') : ''}" autocomplete="off" autocapitalize="off" placeholder="e.g. teeth">
+      <small class="muted">Shown in big letters to a child whose words are set to “One short word”.</small></label>`;
   }
   function kidChecks(item) {
     if (!state.kids.length) return '';
@@ -1196,20 +1386,53 @@
       <button type="button" class="btn btn-soft" data-step="1" aria-label="More">+</button></span></label>`;
   }
 
-  /** Opens a form in a sheet. onSubmit(formData, submitter) returns true to close. */
-  function formSheet(title, inner, onSubmit, extraButtons = '') {
+  // A form that's open when grown-up mode locks is kept (in memory only) and comes back after the PIN.
+  let openForm = null; // { form, reopen, dirty }
+  let draft = null; // { reopen, values, tab, at }
+  const DRAFT_MS = 30 * 60 * 1000;
+  function keepDraft() {
+    if (openForm && openForm.dirty && openForm.reopen && openForm.form.isConnected) {
+      draft = { reopen: openForm.reopen, values: [...new FormData(openForm.form).entries()], tab: view.parentTab, at: Date.now() };
+    }
+    openForm = null;
+  }
+  function restoreDraft() {
+    const d = draft;
+    draft = null;
+    if (!d || Date.now() - d.at > DRAFT_MS) return;
+    view.parentTab = d.tab;
+    render();
+    const wrap = d.reopen();
+    const form = wrap && $('form', wrap);
+    if (!form) return;
+    form.querySelectorAll('input').forEach((el) => {
+      const mine = d.values.filter(([n]) => n === el.name).map(([, v]) => v);
+      if (el.type === 'radio' || el.type === 'checkbox') el.checked = mine.includes(el.value);
+      else if (mine.length) el.value = mine[0];
+    });
+    form.dispatchEvent(new Event('restored'));
+    openForm.dirty = true;
+    $('.form-msg', wrap).innerHTML = '<span class="form-note">Here’s what you were typing. Tap Save to keep it.</span>';
+  }
+
+  /** Opens a form in a sheet. onSubmit(formData, submitter) returns true to close. `reopen` opens the same form again after a lock. */
+  function formSheet(title, inner, onSubmit, extraButtons = '', reopen = null) {
     const wrap = openModal(`<form class="sheet" novalidate>
         <h2>${title}</h2>${inner}
         <div class="form-msg" role="alert"></div>
         <div class="actions">${extraButtons}<button type="button" class="btn btn-soft" data-m="cancel">Cancel</button><button type="submit" class="btn btn-primary">Save</button></div>
       </form>`, { dismissable: false });
     const form = $('form', wrap);
+    const mine = { form, reopen, dirty: false };
+    openForm = mine;
+    ['input', 'change'].forEach((t) => form.addEventListener(t, () => { mine.dirty = true; }));
     wrap.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-m],[data-step]');
       if (!b) return;
       if (b.dataset.step) {
         const input = $('input[type=number]', b.parentElement);
         input.value = clampInt(Number(input.value) + Number(b.dataset.step), Number(input.min), Number(input.max));
+        mine.dirty = true;
         return;
       }
       if (b.dataset.m === 'cancel') wrap.remove();
@@ -1230,6 +1453,7 @@
       const fd = new FormData(form);
       box.innerHTML = pic(pickIcon(fd, name) || '⭐');
     };
+    form.addEventListener('restored', () => form.querySelectorAll('[data-preview]').forEach((b) => updatePreview(b.dataset.preview)));
     form.addEventListener('change', (e) => {
       const t = e.target;
       if (t.type === 'radio' && $(`[data-custom-for="${t.name}"]`, form)) {
@@ -1272,19 +1496,20 @@
     const handler = (fd) => {
       const name = String(fd.get('name') || '').trim().slice(0, 20);
       if (!name) return 'Please add a name.';
-      const data = { name, avatar: pickIcon(fd, 'avatar') || '⭐', color: String(fd.get('color') || COLORS[0]), pictureMode: fd.get('pictureMode') === 'on' };
+      const data = { name, avatar: pickIcon(fd, 'avatar') || '⭐', color: String(fd.get('color') || COLORS[0]), words: ['all', 'short', 'none'].includes(fd.get('words')) ? fd.get('words') : 'all' };
+      data.pictureMode = data.words === 'none'; // older versions of the app only know this one
       if (kid) Object.assign(kid, data);
-      else state.kids.push({ id: uid(), ...data });
+      else state.kids.push({ id: uid(), goalId: null, ...data });
       save();
       render();
       return true;
     };
     handler.onDelete = async () => {
-      // Chores and rewards set only for this child would otherwise end up with no child picked, which means "everyone".
+      // Jobs and rewards set only for this child would otherwise end up with no child picked, which means "everyone".
       const onlyTheirs = (item) => item.kidIds.length > 0 && item.kidIds.every((k) => k === kid.id);
       const tasksGone = state.tasks.filter(onlyTheirs);
       const rewardsGone = state.rewards.filter(onlyTheirs);
-      const alsoGone = [tasksGone.length && `${tasksGone.length} ${tasksGone.length === 1 ? 'chore' : 'chores'}`, rewardsGone.length && `${rewardsGone.length} ${rewardsGone.length === 1 ? 'reward' : 'rewards'}`].filter(Boolean).join(' and ');
+      const alsoGone = [tasksGone.length && `${tasksGone.length} ${tasksGone.length === 1 ? 'job' : 'jobs'}`, rewardsGone.length && `${rewardsGone.length} ${rewardsGone.length === 1 ? 'reward' : 'rewards'}`].filter(Boolean).join(' and ');
       const ok = await confirmDialog({ icon: '🗑️', title: `Remove ${esc(kid.name)}?`,
         text: `This also removes their stars and history from this device.${alsoGone ? ` The ${alsoGone} set only for ${esc(kid.name)} will be removed too.` : ''}`, yes: 'Remove', danger: true });
       if (!ok) return false;
@@ -1294,17 +1519,21 @@
       state.rewards = state.rewards.filter((r) => !onlyTheirs(r));
       for (const item of [...state.tasks, ...state.rewards]) item.kidIds = item.kidIds.filter((k) => k !== kid.id);
       state.claims = state.claims.filter((c) => c.kidId !== kid.id && taskById(c.taskId));
+      state.retry = state.retry.filter((c) => c.kidId !== kid.id);
       save();
       render();
       return true;
     };
-    formSheet(kid ? 'Edit child' : 'Add a child', `
+    const words = kid ? kid.words : 'all';
+    return formSheet(kid ? 'Edit child' : 'Add a child', `
       <label class="field"><span>Name or nickname</span><input type="text" name="name" maxlength="20" value="${kid ? esc(kid.name) : ''}" autocomplete="off" autocorrect="off" autocapitalize="words" spellcheck="false" enterkeyhint="done" required></label>
-      <fieldset class="field"><legend>Picture</legend>${iconPicker('avatar', AVATARS, avatar)}</fieldset>
-      <fieldset class="field"><legend>Colour</legend><div class="color-grid">${COLORS.map((c) => `
-        <label class="color-opt"><input type="radio" name="color" value="${c}" ${c === color ? 'checked' : ''}><span style="background:${c}"></span></label>`).join('')}</div></fieldset>
-      <label class="toggle"><input type="checkbox" name="pictureMode" ${kid && kid.pictureMode ? 'checked' : ''}><span>Pictures only, for kids who can’t read yet. Hides words in their screens.</span></label>`,
-    handler, kid ? '<button type="button" class="btn btn-danger" data-m="delete">Remove</button>' : '');
+      <fieldset class="field"><legend>Words on their screens</legend><div class="seg">
+        ${[['all', 'Pictures and words'], ['short', 'One short word'], ['none', 'Pictures only']].map(([v, text]) => `<label><input type="radio" name="words" value="${v}" ${v === words ? 'checked' : ''}><span>${text}</span></label>`).join('')}</div>
+        <small class="muted">One short word suits a child who is starting to read.</small></fieldset>
+      <fieldset class="field"><legend>Colour</legend><div class="color-grid">${COLORS.map((c, i) => `
+        <label class="color-opt"><input type="radio" name="color" value="${c}" aria-label="Colour ${i + 1}" ${c === color ? 'checked' : ''}><span style="background:${c}"></span></label>`).join('')}</div></fieldset>
+      <fieldset class="field"><legend>Picture</legend>${iconPicker('avatar', AVATARS, avatar, !kid)}</fieldset>`,
+    handler, kid ? '<button type="button" class="btn btn-danger" data-m="delete">Remove</button>' : '', () => (id && !kidById(id) ? null : editKid(id)));
   }
 
   function editTask(id, kind) {
@@ -1313,7 +1542,8 @@
     const handler = (fd) => {
       const title = String(fd.get('title') || '').trim().slice(0, 40);
       if (!title) return 'Please add a name.';
-      const data = { kind: fd.get('kind') === 'behaviour' ? 'behaviour' : 'chore', title, icon: pickIcon(fd, 'icon') || '⭐', points: clampInt(fd.get('points'), 1, 100), kidIds: pickKids(fd) };
+      const data = { kind: fd.get('kind') === 'behaviour' ? 'behaviour' : 'chore', title, icon: pickIcon(fd, 'icon') || '⭐', points: clampInt(fd.get('points'), 1, 100), kidIds: pickKids(fd),
+        word: String(fd.get('word') || '').trim().slice(0, 12), once: fd.get('often') === 'once' };
       if (state.kids.length && fd.getAll('kids').length === 0) return 'Pick at least one child.';
       if (t) Object.assign(t, data);
       else state.tasks.push({ id: uid(), ...data });
@@ -1326,17 +1556,24 @@
       if (!ok) return false;
       state.tasks = state.tasks.filter((x) => x.id !== t.id);
       state.claims = state.claims.filter((c) => c.taskId !== t.id);
+      state.retry = state.retry.filter((c) => c.taskId !== t.id);
       save();
       render();
       return true;
     };
-    formSheet(t ? 'Edit' : k === 'behaviour' ? 'Add a good behaviour' : 'Add a chore', `
-      <div class="seg"><label><input type="radio" name="kind" value="chore" ${k === 'chore' ? 'checked' : ''}><span>🧹 Chore</span></label>
-        <label><input type="radio" name="kind" value="behaviour" ${k === 'behaviour' ? 'checked' : ''}><span>💛 Good behaviour</span></label></div>
+    const once = t ? t.once : k === 'chore';
+    return formSheet(t ? 'Edit' : k === 'behaviour' ? 'Add something kind' : 'Add a job', `
       <label class="field"><span>Name</span><input type="text" name="title" maxlength="40" value="${t ? esc(t.title) : ''}" autocomplete="off" required></label>
-      <fieldset class="field"><legend>Picture</legend>${iconPicker('icon', TASK_ICONS, t ? t.icon : TASK_ICONS[0])}</fieldset>
       ${stepper('points', t ? t.points : 1, 1, 100, 'Stars')}
-      ${kidChecks(t)}`, handler, t ? '<button type="button" class="btn btn-danger" data-m="delete">Delete</button>' : '');
+      ${kidChecks(t)}
+      <fieldset class="field"><legend>How often?</legend><div class="seg">
+        <label><input type="radio" name="often" value="once" ${once ? 'checked' : ''}><span>Once a day</span></label>
+        <label><input type="radio" name="often" value="many" ${once ? '' : 'checked'}><span>Any number of times</span></label></div></fieldset>
+      <fieldset class="field"><legend>Picture</legend>${iconPicker('icon', TASK_ICONS, t ? t.icon : TASK_ICONS[0], false)}</fieldset>
+      ${wordField(t)}
+      <fieldset class="field"><legend>Goes under</legend><div class="seg"><label><input type="radio" name="kind" value="chore" ${k === 'chore' ? 'checked' : ''}><span>🧹 Jobs</span></label>
+        <label><input type="radio" name="kind" value="behaviour" ${k === 'behaviour' ? 'checked' : ''}><span>💛 Kind and helpful</span></label></div></fieldset>`,
+    handler, t ? '<button type="button" class="btn btn-danger" data-m="delete">Delete</button>' : '', () => (id && !taskById(id) ? null : editTask(id, kind)));
   }
 
   function editReward(id) {
@@ -1345,7 +1582,7 @@
       const title = String(fd.get('title') || '').trim().slice(0, 40);
       if (!title) return 'Please add a name.';
       if (state.kids.length && fd.getAll('kids').length === 0) return 'Pick at least one child.';
-      const data = { title, icon: pickIcon(fd, 'icon') || '🎁', cost: clampInt(fd.get('cost'), 1, 1000), kidIds: pickKids(fd) };
+      const data = { title, icon: pickIcon(fd, 'icon') || '🎁', cost: clampInt(fd.get('cost'), 1, 1000), kidIds: pickKids(fd), word: String(fd.get('word') || '').trim().slice(0, 12) };
       if (r) Object.assign(r, data);
       else state.rewards.push({ id: uid(), ...data });
       save();
@@ -1356,28 +1593,30 @@
       const ok = await confirmDialog({ icon: '🗑️', title: `Delete “${esc(r.title)}”?`, yes: 'Delete', danger: true });
       if (!ok) return false;
       state.rewards = state.rewards.filter((x) => x.id !== r.id);
+      state.kids.forEach((k) => { if (k.goalId === r.id) k.goalId = null; });
       save();
       render();
       return true;
     };
-    formSheet(r ? 'Edit reward' : 'Add a reward', `
+    return formSheet(r ? 'Edit reward' : 'Add a reward', `
       <label class="field"><span>Name</span><input type="text" name="title" maxlength="40" value="${r ? esc(r.title) : ''}" autocomplete="off" required></label>
-      <fieldset class="field"><legend>Picture</legend>${iconPicker('icon', REWARD_ICONS, r ? r.icon : REWARD_ICONS[0])}</fieldset>
       ${stepper('cost', r ? r.cost : 10, 1, 1000, 'Price in stars')}
-      ${kidChecks(r)}`, handler, r ? '<button type="button" class="btn btn-danger" data-m="delete">Delete</button>' : '');
+      ${kidChecks(r)}
+      <fieldset class="field"><legend>Picture</legend>${iconPicker('icon', REWARD_ICONS, r ? r.icon : REWARD_ICONS[0], false)}</fieldset>
+      ${wordField(r)}`, handler, r ? '<button type="button" class="btn btn-danger" data-m="delete">Delete</button>' : '', () => (id && !rewardById(id) ? null : editReward(id)));
   }
 
   async function addStarter(what) {
     const kinds = what === 'rewards' ? ['reward'] : ['chore', 'behaviour'];
     let added = 0;
     for (const kind of kinds) {
-      for (const [title, icon, pts] of STARTER[kind]) {
+      for (const [title, icon, pts, word] of STARTER[kind]) {
         if (kind === 'reward') {
           if (state.rewards.some((r) => r.title === title)) continue;
-          state.rewards.push({ id: uid(), title, icon, cost: pts, kidIds: [] });
+          state.rewards.push({ id: uid(), title, icon, cost: pts, kidIds: [], word });
         } else {
           if (state.tasks.some((t) => t.title === title)) continue;
-          state.tasks.push({ id: uid(), kind, title, icon, points: pts, kidIds: [] });
+          state.tasks.push({ id: uid(), kind, title, icon, points: pts, kidIds: [], word, once: kind === 'chore' });
         }
         added++;
       }
@@ -1442,8 +1681,19 @@
     return { data, exportedAt: Number.isFinite(exportedAt) ? exportedAt : null };
   }
 
+  // The file chooser lives outside #app, so a redraw while someone is choosing a file can't lose their choice.
+  const fileInput = document.createElement('input');
+  Object.assign(fileInput, { type: 'file', id: 'import-file', accept: '.json,application/json', hidden: true });
+  document.body.appendChild(fileInput);
+  let choosing = false; // Android hides the page while its file chooser is open, which mustn't count as leaving the app
+  fileInput.addEventListener('change', () => { choosing = false; importFile(fileInput.files && fileInput.files[0]); });
+  fileInput.addEventListener('cancel', () => { choosing = false; });
+  document.addEventListener('pointerdown', () => { choosing = false; }, { passive: true }); // a tap on the page means the chooser has gone
+
   async function importFile(file) {
     if (!file) return;
+    // If grown-up mode locked meanwhile, a grown-up has to unlock it before anything is replaced.
+    if (state.pin && !parentUnlocked && !(await askPin('Grown-up PIN to restore'))) { toast('Nothing was changed.'); return; }
     if (file.size > MAX_IMPORT_BYTES) { await confirmDialog({ icon: '⚠️', title: 'That file is too big to be a backup.', yes: 'OK', no: '' }); return; }
     let parsed;
     try { parsed = JSON.parse(await file.text()); } catch (e) { parsed = null; }
@@ -1454,7 +1704,7 @@
     const ok = await confirmDialog({
       icon: '📂',
       title: 'Replace everything on this device?',
-      text: `This backup is from ${esc(when)}. It has ${d.kids.length} ${d.kids.length === 1 ? 'child' : 'children'}, ${d.tasks.length} chores and behaviours, ${d.rewards.length} rewards and ${d.ledger.length} history entries.<br><br>Everything on this device now will be replaced, and the PIN will change to the one saved in the backup. This can’t be undone.`,
+      text: `This backup is from ${esc(when)}. It has ${d.kids.length} ${d.kids.length === 1 ? 'child' : 'children'}, ${d.tasks.length} ${d.tasks.length === 1 ? 'job' : 'jobs'}, ${d.rewards.length} rewards and ${d.ledger.length} history entries.<br><br>Everything on this device now will be replaced, and the PIN will change to the one saved in the backup. This can’t be undone.`,
       yes: 'Replace everything',
       no: 'Cancel',
       danger: true
@@ -1472,11 +1722,13 @@
   function bumpIdle() {
     if (!parentUnlocked) return;
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => { lockParent(); toast('Grown-up mode locked.'); }, PARENT_IDLE_MS);
+    idleTimer = setTimeout(() => { lockParent(); toast(draft ? 'Grown-up mode locked. Your changes are kept for 30 minutes.' : 'Grown-up mode locked.'); }, PARENT_IDLE_MS);
   }
   function lockParent() {
     parentUnlocked = false;
     clearTimeout(idleTimer);
+    keepDraft();
+    redrawSheet = null;
     closeAllModals();
     view.screen = 'home';
     render();
@@ -1502,7 +1754,7 @@
       editKid();
     },
     home() { view.screen = 'home'; view.kidId = null; render(); },
-    openKid(d) { view.screen = 'kid'; view.kidId = d.id; view.kidPanel = 'tasks'; render(); },
+    openKid(d) { view.screen = 'kid'; view.kidId = d.id; view.kidPanel = 'tasks'; render(); window.scrollTo(0, 0); landStars(d.id); },
     kidPanel(d) { view.kidPanel = d.panel; render(); },
     claim(d) { claimTask(d.id); },
     reward(d) { rewardTap(d.id); },
@@ -1514,15 +1766,26 @@
       view.parentTab = state.kids.length ? 'approvals' : 'kids';
       bumpIdle();
       render();
+      restoreDraft();
     },
     lockParent() { lockParent(); },
-    parentTab(d) { view.parentTab = d.tab; if (d.tab === 'history') view.week = weekStart(Date.now()); render(); if (d.tab === 'help') window.scrollTo(0, 0); },
-    approve(d) { if (approveClaim(d.id)) celebrateApproval(); render(); },
+    parentTab(d) { view.parentTab = d.tab; if (d.tab === 'history') view.week = weekStart(Date.now()); render(); window.scrollTo(0, 0); },
+    approve(d) {
+      const c = state.claims.find((x) => x.id === d.id);
+      if (c && approveClaim(d.id)) toast(`Approved. ${kidById(c.kidId).name} will see the stars arrive.`);
+      render();
+    },
     reject(d) { rejectClaim(d.id); render(); },
     approveAll() {
-      let n = 0;
-      state.claims.slice().forEach((c) => { if (approveClaim(c.id)) n++; });
-      if (n) celebrateApproval(true);
+      const n = state.claims.slice().filter((c) => approveClaim(c.id)).length;
+      if (n) toast(`${n} approved. The stars arrive when each child opens their screen.`);
+      render();
+    },
+    async allOnce() {
+      const ok = await confirmDialog({ icon: '🧹', title: 'Make every job once a day?', text: 'A finished job then shows “done” until tomorrow. You can change any job back with Edit.', yes: 'Once a day' });
+      if (!ok) return;
+      state.tasks.forEach((t) => { if (t.kind === 'chore') t.once = true; });
+      save();
       render();
     },
     editKid(d) { editKid(d.id); },
@@ -1542,15 +1805,15 @@
       const ok = await confirmDialog({ icon: '↩︎', title: 'Undo this entry?', text: `${esc(e.label || 'Entry')} (${e.points > 0 ? '+' : ''}${e.points}) for ${kid ? esc(kid.name) : 'a removed child'} will be removed and their stars updated.`, yes: 'Undo', danger: true });
       if (!ok) return;
       state.ledger = state.ledger.filter((x) => x.id !== e.id);
+      state.unseen = state.unseen.filter((x) => x !== e.id);
       save();
       render();
     },
     exportBackup() { exportBackup(); },
     importBackup() {
-      const input = $('#import-file');
-      if (!input) return;
-      input.value = '';
-      input.click();
+      fileInput.value = '';
+      choosing = true;
+      fileInput.click();
     },
     toggleSound() {
       state.settings.sound = !state.settings.sound;
@@ -1569,7 +1832,7 @@
       toast('PIN changed.');
     },
     async eraseAll() {
-      const ok = await confirmDialog({ icon: '⚠️', title: 'Erase everything?', text: 'All kids, chores, rewards, stars, history and the PIN will be removed from this device. This can’t be undone.', yes: 'Erase everything', danger: true });
+      const ok = await confirmDialog({ icon: '⚠️', title: 'Erase everything?', text: 'All kids, jobs, rewards, stars, history and the PIN will be removed from this device. This can’t be undone.', yes: 'Erase everything', danger: true });
       if (!ok) return;
       if (!(await askPin('Type your PIN to erase'))) return;
       state = defaultState();
@@ -1593,6 +1856,11 @@
     if (!b || b.closest('.modal')) return;
     const input = $('input[type=number]', b.parentElement);
     input.value = clampInt(Number(input.value) + Number(b.dataset.step), Number(input.min), Number(input.max));
+    view.adjust.amount = input.value;
+  });
+  // Keep a half-filled "add or take off stars" form through a redraw or a lock.
+  document.addEventListener('input', (e) => {
+    if (e.target.form && e.target.form.dataset.form === 'adjust') view.adjust[e.target.name] = e.target.value;
   });
 
   document.addEventListener('submit', async (e) => {
@@ -1613,15 +1881,14 @@
       if (!ok) return;
       state.ledger.push({ id: uid(), kidId: kid.id, type: 'adjust', points: -amount, ts: Date.now(), doneAt: Date.now(), label: reason || 'Stars taken off', icon: '➖', refId: null });
     } else {
-      state.ledger.push({ id: uid(), kidId: kid.id, type: 'adjust', points: amount, ts: Date.now(), doneAt: Date.now(), label: reason || 'Bonus stars', icon: '🌟', refId: null });
-      celebrate(false, '🌟');
+      const id = uid();
+      state.ledger.push({ id, kidId: kid.id, type: 'adjust', points: amount, ts: Date.now(), doneAt: Date.now(), label: reason || 'Bonus stars', icon: '🌟', refId: null });
+      state.unseen.push(id);
+      toast(`Added ${starCount(amount)}. ${kid.name} will see them arrive.`);
     }
+    view.adjust = { amount: '1', reason: '' };
     save();
     render();
-  });
-
-  document.addEventListener('change', (e) => {
-    if (e.target && e.target.id === 'import-file') importFile(e.target.files && e.target.files[0]);
   });
 
   ['pointerdown', 'keydown', 'input'].forEach((t) => document.addEventListener(t, bumpIdle, { passive: true }));
@@ -1629,8 +1896,13 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now();
-      if (parentUnlocked) lockParent();
-    } else if (hiddenAt && Date.now() - hiddenAt > 60000) {
+      if (parentUnlocked && !choosing) lockParent();
+      return;
+    }
+    const away = hiddenAt ? Date.now() - hiddenAt : 0;
+    if (parentUnlocked && away > PARENT_IDLE_MS) lockParent();
+    choosing = false;
+    if (away > 60000) {
       // On iPad a home-screen app is usually resumed, not reloaded, so count a return after a minute away as a new open.
       pickScene();
     }

@@ -17,8 +17,11 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 
 async function pin(p) {
   await page.waitForSelector('.pin-grid');
+  const pad = await page.$('.pin');
   for (const d of p) await page.click(`.pin-key[data-k="${d}"]`);
-  await page.click('.pin-key[data-k="ok"]');
+  // A PIN that's already set checks itself after its last number. A new one still needs ✓.
+  if (!(await pad.evaluate((el) => !el.isConnected || /Checking|right|Too many/.test(el.textContent)))) await page.click('.pin-key[data-k="ok"]', { timeout: 2000 }).catch(() => {});
+  await page.waitForFunction((el) => !el.isConnected || /right|match|Too many/.test(el.querySelector('.pin-msg').textContent), pad);
 }
 const balanceOnKid = async () => Number(await page.locator('.kid-stats .stat').first().locator('b').innerText());
 
@@ -36,7 +39,7 @@ await page.fill('input[name="name"]', 'Kid A');
 await page.click('form.sheet button[type=submit]');
 await page.click('[data-action="editKid"]:not([data-id])');
 await page.fill('input[name="name"]', 'Kid B');
-await page.check('input[name="pictureMode"]');
+await page.locator('.seg label', { hasText: 'Pictures only' }).click();
 await page.screenshot({ path: `${SHOTS}/02-add-kid.png` });
 await page.click('form.sheet button[type=submit]');
 check('two kids added', (await page.locator('.pbody .row').count()) === 2);
@@ -106,9 +109,10 @@ check('wrong PIN rejected', (await page.locator('.pin-msg').innerText()).include
 await pin('1234');
 await page.waitForSelector('.sheet .row');
 await page.click('.sheet [data-action="approve"]');
-await page.waitForTimeout(300);
+await page.waitForTimeout(1600);
 check('balance 2 after approval', (await balanceOnKid()) === 2);
 check('streak 1', (await page.locator('.kid-stats .stat').nth(1).locator('b').innerText()) === '1');
+await page.waitForFunction(() => document.querySelector('.kid-stats [data-bal]').textContent === '2');
 check('celebration shown', (await page.locator('#confetti-root > *').count()) > 0);
 await page.screenshot({ path: `${SHOTS}/07-approved.png` });
 check('progress bar shown', await page.locator('.goal-fill').isVisible());
@@ -117,7 +121,7 @@ check('progress bar shown', await page.locator('.goal-fill').isVisible());
 await page.click('[data-panel="shop"]');
 await page.locator('.reward-card', { hasText: 'Sticker' }).click();
 check('not enough stars message', (await page.locator('.modal').innerText()).includes('more stars'));
-await page.click('.modal [data-r="1"]');
+await page.click('.modal [data-r="0"]');
 
 // Parent: bonus 10, take off 1
 await page.click('[data-action="home"]');
@@ -227,6 +231,7 @@ check('restored PIN works', await page.waitForSelector('.parent-view', { timeout
 // Editing: custom emoji, switching back to the grid, multi-part emoji
 await page.click('[data-tab="kids"]');
 await page.locator('[data-action="editKid"][data-id]').first().click();
+await page.click('.pick summary');
 await page.fill('input[name="avatarCustom"]', '🦩');
 check('custom emoji shows in preview', (await page.locator('[data-preview="avatar"]').innerText()) === '🦩');
 check('custom emoji unticks grid', (await page.locator('input[name="avatar"]:checked').count()) === 0);
@@ -236,6 +241,7 @@ check('custom emoji saved on child', (await page.locator('.pbody .row').first().
 check('modal-open cleared after save', !(await page.evaluate(() => document.body.classList.contains('modal-open'))));
 await page.locator('[data-action="editKid"][data-id]').first().click();
 check('custom emoji shown when editing again', (await page.inputValue('input[name="avatarCustom"]')) === '🦩');
+await page.click('.pick summary');
 await page.locator('.icon-opt:has(input[value="🐼"])').click();
 check('tapping grid clears custom box', (await page.inputValue('input[name="avatarCustom"]')) === '');
 check('preview follows grid', (await page.locator('[data-preview="avatar"] img.emo').getAttribute('alt')) === '🐼');
@@ -244,18 +250,21 @@ await page.click('form.sheet button[type=submit]');
 const row1 = await page.locator('.pbody .row').first().evaluate((el) => el.innerText + [...el.querySelectorAll('img.emo')].map((i) => i.alt).join(''));
 check('grid pick and name edit saved', row1.includes('🐼') && row1.includes('Kid A2'), row1);
 await page.locator('[data-action="editKid"][data-id]').first().click();
+await page.click('.pick summary');
 await page.fill('input[name="avatarCustom"]', '👨‍👩‍👧 extra');
 await page.click('form.sheet button[type=submit]');
 const stateAv = await page.evaluate(() => JSON.parse(localStorage.getItem('familyRewards.v1')).kids[0].avatar);
 check('multi-part emoji kept whole, extra text dropped', stateAv === '👨‍👩‍👧', stateAv);
 await page.click('[data-tab="tasks"]');
 await page.locator('[data-action="editTask"][data-id]').first().click();
+await page.click('.pick summary');
 await page.fill('input[name="iconCustom"]', '🦷');
 await page.click('form.sheet button[type=submit]');
 check('custom emoji saved on chore', (await page.locator('.pbody .row').first().innerText()).includes('🦷'));
 await page.click('[data-tab="kids"]');
 await page.locator('[data-action="editKid"][data-id]').first().click();
 await page.locator('.color-opt').nth(5).click();
+await page.click('.pick summary');
 await page.locator('.icon-opt:has(input[value="🐼"])').click();
 await page.click('form.sheet button[type=submit]');
 check('colour change saved', (await page.evaluate(() => JSON.parse(localStorage.getItem('familyRewards.v1')).kids[0].color)) === '#339af0');
@@ -289,6 +298,18 @@ await pp.locator('.kid-tile').first().click();
 await pp.screenshot({ path: `${SHOTS}/15-phone-kid.png` });
 const overflow = await pp.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
 check('no sideways scroll on phone', !overflow);
+const pin2 = async (p) => { await pp.waitForSelector('.pin-grid'); for (const d of p) await pp.click(`.pin-key[data-k="${d}"]`); };
+await pp.evaluate(() => { const s = JSON.parse(localStorage.getItem('familyRewards.v1')); s.claims = [{ id: 'ph', kidId: s.kids[0].id, taskId: s.tasks[1].id, ts: Date.now() }]; localStorage.setItem('familyRewards.v1', JSON.stringify(s)); });
+await pp.reload();
+await pp.click('[data-action="openParent"]');
+await pin2('1234');
+await pp.click('.pin-key[data-k="ok"]', { timeout: 1000 }).catch(() => {});
+await pp.waitForSelector('.row-claim');
+check('phone approvals leave room for the job name', (await pp.locator('.row-claim .row-main').first().evaluate((e) => e.getBoundingClientRect().width)) >= 96);
+check('all seven tabs fit on a phone', await pp.locator('.ptabs').evaluate((e) => e.scrollWidth <= e.clientWidth + 1));
+await pp.screenshot({ path: `${SHOTS}/15b-phone-approvals.png` });
+await pp.click('[data-action="lockParent"]');
+await pp.locator('.kid-tile').first().click();
 
 // Kid's weekly chart on the phone
 await pp.click('[data-panel="week"]');
@@ -333,10 +354,17 @@ await pin('1234');
 await page.waitForSelector('[data-action="lockParent"]');
 await page.click('[data-tab="approvals"]');
 await page.click('.pbody [data-action="approve"]');
+check('approving here saves the stars for the child', (await page.evaluate(() => JSON.parse(localStorage.getItem('familyRewards.v1')).unseen.length)) === 1);
+await page.click('[data-action="lockParent"]');
+await page.locator('.kid-tile').first().click();
 const burstAlt = await page.waitForSelector('#confetti-root .burst img.emo', { state: 'attached', timeout: 1500 }).then((h) => h.getAttribute('alt')).catch(() => null);
 check('big celebration shows the reward picture', burstAlt === '🍦', String(burstAlt));
 await page.waitForSelector('.toast');
 check('reward unlocked celebration', (await page.locator('.toast').last().innerText()).includes('can get Test treat'));
+await page.click('[data-action="home"]');
+await page.click('[data-action="openParent"]');
+await pin('1234');
+await page.waitForSelector('[data-action="lockParent"]');
 
 // PIN recovery
 await page.click('[data-tab="settings"]');
@@ -392,7 +420,7 @@ await page.click('[data-tab="kids"]');
 await page.locator('[data-action="editKid"][data-id="kid-c"]').click();
 await page.click('form.sheet [data-m="delete"]');
 await page.waitForSelector('.modal .dialog');
-check('remove child warns about their own chores and rewards', (await page.locator('.modal .dialog').innerText()).includes('1 chore and 1 reward set only for Kid C'));
+check('remove child warns about their own chores and rewards', (await page.locator('.modal .dialog').innerText()).includes('1 job and 1 reward set only for Kid C'));
 await page.click('.modal .dialog [data-r="1"]');
 await page.waitForFunction(() => !JSON.parse(localStorage.getItem('familyRewards.v1')).kids.some((k) => k.id === 'kid-c'));
 const after = await page.evaluate(() => JSON.parse(localStorage.getItem('familyRewards.v1')));

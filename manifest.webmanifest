@@ -1,7 +1,7 @@
 {
   "name": "Family Rewards",
   "short_name": "Rewards",
-  "description": "Chores, good behaviour and rewards for kids. Works offline.",
+  "description": "Jobs, kindness and rewards for kids. Works offline.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
