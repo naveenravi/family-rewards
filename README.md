@@ -1,70 +1,68 @@
 # Family Rewards
 
-A bright, offline-first jobs and rewards app for kids that installs on a home screen (PWA). Built for an iPad in landscape, and it also works on Android phones.
+Jobs and kindness make a little paper world grow. An offline app for children and one grown-up, made for an iPad and happy on Android phones. It installs on a home screen and needs no account.
 
-- **Kids** tap a job, or something kind and helpful, to claim it. A grown-up approves it with the PIN, or taps **Not yet**, which can be undone for a few seconds.
-- **Done today**: approved jobs show a green tick until the end of the day. Each job can be set to once a day or any number of times.
-- **Stars** build towards rewards, with a progress bar to the next reward or the one the child chose to save for (🎯), and a daily streak.
-- **Words** per child: pictures and words, one short word for a child who is starting to read, or pictures only.
-- **Parent mode** (PIN) to add kids, jobs, kind things and rewards, approve claims, add or take off stars, and see a weekly history.
-- **Backup**: export to `family-rewards-backup-YYYY-MM-DD.json` and import it again, with a reminder after 7 days.
-- **Help for grown-ups**: Settings → "How to use Family Rewards" opens a cheat sheet inside the app, so it works offline too.
-- **A new animated scene each open**: the kids' screens show a sky, sea, space, jungle, rainbow or farm scene, never the same one twice in a row, with fish swimming, clouds drifting, balloons and bubbles floating up and stars twinkling. Devices set to reduce motion get the still scene. Grown-up mode keeps a calm background.
-- **3D pictures**: built-in pictures use Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) 3D artwork (MIT licence, see `pics/LICENSE.txt`), so they look the same on iPad and Android. Each scene also has a drawn landscape behind it.
-- **Celebrations**: approved stars wait for the child, who sees them arrive with confetti and a count-up. There's a bigger party with the reward's picture when they can now afford one, and an optional chime (Settings → Celebration sound, off to start with).
-- **Stars each week**: a bar chart of the last 8 weeks per child in History (stars earned and jobs approved); kids see their last 6 weeks under 📅.
-- **Forgotten PIN**: set a recovery question in Settings; "Forgot PIN?" on the PIN pad lets a grown-up answer it and choose a new PIN. The answer is stored only as a PBKDF2 hash, and wrong answers share the PIN's lockout.
+## For children
 
-Nothing is sold and nothing costs money: rewards are things the family agrees on, and swapping stars for a reward always needs the PIN.
+- **A world each.** Every child has a door on the first screen, and behind it a world of their own: a treetop hideout or a rainbow lagoon, with the animal they chose living in it.
+- **Jobs are things in the world.** Tap one, then **I did it!**, and it folds into a letter for the grown-up.
+- **Every yes leaves something behind.** A yes comes back as a parcel. Opening it lands the stars and grows something that stays: a sunflower, a crab, a tent. Twelve things fill a place, then a new one opens. Old places are still there to visit.
+- **The reward is always in sight.** Each star lights a step of the path, and the animal walks closer. At the end, the child can ask for the reward.
+- **No reading needed.** Words can be full, one short word, or none, set for each child. A grown-up can record each job and reward in their own voice.
+
+## For the grown-up
+
+Behind a PIN: **Today** shows what is waiting for a yes, and everything else is one tap further in. Jobs, rewards, children, giving or taking stars, history by week, recordings, settings and help. A yes, a not yet and a kind star can each be undone for a few seconds.
+
+Swapping stars for a reward always needs the PIN. Nothing is sold and nothing costs money: rewards are things the family agrees on.
 
 ## Privacy
 
-There are no accounts, servers or analytics. Kids' names and everything else are stored only in the browser's `localStorage` on the device. The PIN is stored as a salted PBKDF2-SHA256 hash (Web Crypto), never as plain text. Backup files contain the kids' names, history and the PIN hash, so keep them somewhere private.
+There are no accounts, servers or analytics. Names, stars and history stay in the browser's `localStorage`, and recordings in its IndexedDB, on the device. The PIN and the answer to the recovery question are stored only as salted PBKDF2-SHA256 hashes. A backup file holds the children's names, history, recordings and the PIN hash, so keep it somewhere private.
 
-## Install on an iPad
+## Install
 
-1. Open the GitHub Pages link in **Safari**.
-2. Tap **Share**, then **Add to Home Screen**, then **Add**.
-3. Open it from the home screen, choose a PIN, add the kids, then add chores and rewards (or use the starter ideas).
+- **iPad:** open the link in **Safari**, tap **Share**, then **Add to Home Screen**. Open it from the new icon before setting it up, because a home-screen app keeps its own storage, apart from Safari.
+- **Android:** open the link in Chrome and choose **Install app** from the menu.
 
-On Android, open the link in Chrome and choose **Install app** (or **Add to Home screen**) from the menu.
+## Coming from version 1
 
-Data belongs to the browser it was created in. A home-screen app on iPad keeps its own storage, separate from Safari tabs, so set it up from the home-screen icon.
+The same saved data and backup files work. Version 2 adds a few optional fields that version 1 ignores, so going back works too; recordings and worlds are simply not used there. Children choose their world the first time they open it, and past jobs have already grown.
 
 ## Files
 
 | File | What it does |
 | --- | --- |
 | `index.html` | App shell and iOS home-screen tags |
-| `app.js` | All app logic: state, PIN, screens, backup |
+| `art.js` | Every drawing, as layered paper shapes |
+| `scenes.js` | The two worlds: land, colours, and where things go |
+| `voices.js` | Recording and playing a grown-up's voice |
+| `world.js` | What children see and do |
+| `app.js` | Saved data, PIN, grown-up pages, backup |
 | `styles.css` | Look and feel |
-| `sw.js` | Service worker that caches the app for offline use. Bump `CACHE` when files change. |
-| `manifest.webmanifest`, `icons/` | Install metadata and icons |
-| `tests/logic.mjs` | Behaviour tests that need no browser (jsdom) |
-| `tests/e2e.mjs` | Headless browser test of the main flows |
+| `sw.js` | Keeps the app working offline. Bump `CACHE` when files change |
+| `manifest.webmanifest`, `icons/`, `fonts/` | Install details, icons and lettering |
+| `tests/app.mjs` | Uses the app in a browser the way a family does |
 
 No build step: the files are served as they are.
 
-## Run locally and test
+## Run and test
 
 ```sh
-npx http-server . -p 8080 -c-1
-# app at http://localhost:8080/
-```
+npx http-server . -p 8080 -c-1     # app at http://localhost:8080/
 
-The behaviour tests run without a browser. `OLD_APP` points at an older `app.js` and also checks that saved data moves between the two versions:
-
-```sh
-npm install --no-save jsdom
-git show 128a1ab:app.js > /tmp/old-app.js
-OLD_APP=/tmp/old-app.js node tests/logic.mjs
-```
-
-The end-to-end test expects the app at `/family-rewards/` (like GitHub Pages):
-
-```sh
-mkdir -p /tmp/site && ln -s "$PWD" /tmp/site/family-rewards
-npx http-server /tmp/site -p 8080 -c-1 &
 npm install --no-save playwright && npx playwright install chromium
-node tests/e2e.mjs
+node tests/app.mjs                 # everything
+node tests/app.mjs day voices      # only some parts
 ```
+
+To check moving a family's data from an older version, and back again:
+
+```sh
+mkdir -p /tmp/old && git archive d64053b | tar -x -C /tmp/old
+OLD=/tmp/old node tests/app.mjs older
+```
+
+## Art and lettering
+
+All pictures were drawn for this app. Lettering is [Grandstander](https://github.com/Etcetera-Type-Co/Grandstander) and [Atkinson Hyperlegible](https://www.brailleinstitute.org/freefont/), both under the SIL Open Font License (see `fonts/`).

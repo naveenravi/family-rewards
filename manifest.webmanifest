@@ -1,14 +1,14 @@
 {
   "name": "Family Rewards",
   "short_name": "Rewards",
-  "description": "Jobs, kindness and rewards for kids. Works offline.",
+  "description": "Jobs and kindness make a little paper world grow. Works offline.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#fff8e7",
-  "theme_color": "#6c5ce7",
+  "background_color": "#FFC42E",
+  "theme_color": "#1F8460",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
