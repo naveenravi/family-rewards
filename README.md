@@ -56,11 +56,11 @@ node tests/app.mjs                 # everything
 node tests/app.mjs day voices      # only some parts
 ```
 
-To check moving a family's data from an older version, and back again:
+To check updating an installed app, and moving a family’s data from an older version and back again:
 
 ```sh
 mkdir -p /tmp/old && git archive d64053b | tar -x -C /tmp/old
-OLD=/tmp/old node tests/app.mjs older
+OLD=/tmp/old node tests/app.mjs older update
 ```
 
 ## Art and lettering

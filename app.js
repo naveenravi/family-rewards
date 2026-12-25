@@ -4,6 +4,19 @@
  */
 (() => {
   'use strict';
+  // An old saved page can fetch this newer file while a device is updating. Fetch the new page, once by itself.
+  if (typeof createWorlds !== 'function' || typeof SCENES === 'undefined' || typeof createVoices !== 'function') {
+    const again = () => Promise.all(['./', './index.html'].map((u) => fetch(u, { cache: 'reload' }))).catch(() => {}).then(() => location.reload());
+    let tried = true;
+    try { tried = sessionStorage.getItem('updating') === '1'; sessionStorage.setItem('updating', '1'); } catch { /* ask instead */ }
+    if (!tried) { again(); return; }
+    const b = document.createElement('button');
+    b.textContent = 'Tap to finish updating';
+    b.style.cssText = 'position:fixed;inset:0;margin:auto;width:280px;height:72px;font:700 20px system-ui;border:0;border-radius:18px;background:#0E7A4F;color:#fff';
+    b.onclick = again;
+    document.body.append(b);
+    return;
+  }
 
   // ---------- constants ----------
   const APP_VERSION = '2.0.0';

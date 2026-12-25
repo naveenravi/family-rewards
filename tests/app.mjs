@@ -350,6 +350,35 @@ const PARTS = {
     check('no errors', !a.errors.length, a.errors.join());
   },
 
+  /** Someone's installed app is updated under them, on the same address, even when it gets half old and half new files. */
+  async update(check) {
+    if (!process.env.OLD) { console.log('SKIP update (set OLD)'); return; }
+    for (const old of process.env.OLD.split(':')) for (const halfway of [false, true]) {
+      const tag = path.basename(old) + (halfway ? ', slow connection' : ''), dir = fs.mkdtempSync('/tmp/live-');
+      const put = (from) => { for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f), { recursive: true }); for (const f of fs.readdirSync(from)) if (!f.startsWith('.')) fs.cpSync(path.join(from, f), path.join(dir, f), { recursive: true }); };
+      put(old);
+      const now = Date.now(), state = { version: 1, pin: { algo: 'PBKDF2-SHA256', iterations: 150000, salt: 'cmV3YXJkcy1wcmV2aWV3IQ==', hash: 'm8MTGlW7nOTwV6v9zZ7M6HYWRsAE33zgnxkAaoJNryI=', len: 4 }, kids: [{ id: 'k', name: 'Milo', avatar: '🦖', color: '#fcc419', words: 'all', goalId: null }], tasks: [{ id: 't', kind: 'chore', title: 'Make your bed', icon: '🛏️', points: 2, kidIds: [], once: true }], rewards: [{ id: 'r', title: 'Sticker', icon: '⭐', cost: 5, kidIds: [] }], ledger: [{ id: 'e', kidId: 'k', type: 'earn', points: 9, ts: now - 864e5, doneAt: now - 864e5, label: 'x', icon: '⭐', refId: 't' }], claims: [], recovery: null, settings: { createdAt: now } };
+      const a = await open({ dir, state, sw: true });
+      await a.p.evaluate(() => navigator.serviceWorker.ready); await a.wait(800); await a.p.reload(); await a.wait(500);
+      if (halfway) fs.copyFileSync(path.join(root, 'app.js'), path.join(dir, 'app.js')); else put(root);
+      const until = async (f, arg) => { for (let i = 0; i < 40; i++) { if (await a.p.evaluate(f, arg).catch(() => false)) return true; await a.wait(200); } return false; };
+      const isNew = () => window.__familyRewards?.version.startsWith('2.') && !!document.querySelector('.door');
+      await a.p.reload().catch(() => {});
+      if (halfway) { check(`${tag}: never a blank screen`, await until(() => document.body.innerText.includes('Tap to finish'))); put(root); await a.tap('button').catch(() => {}); }
+      check(`${tag}: turns into the new version by itself`, await until(isNew));
+      await a.wait(1500); await until(isNew);
+      const s = await a.st();
+      check(`${tag}: stars, jobs and rewards are still there`, s.kids[0].name === 'Milo' && s.ledger[0].points === 9 && s.tasks.length === 1 && s.rewards.length === 1);
+      const t0 = Date.now(), cleared = await until(async () => { const k = await caches.keys(); return k.length === 1 && k[0].includes('v2.'); });
+      check(`${tag}: the old saved files are cleared`, cleared);
+      if (process.env.TIMES) console.log(tag, 'cleared after', Date.now() - t0, 'ms');
+      await a.p.context().setOffline(true); await a.p.reload().catch(() => {});
+      check(`${tag}: and it then opens offline`, await until(isNew));
+      await a.c.close();
+      fs.rmSync(dir, { recursive: true });
+    }
+  },
+
   /** A family that has been using an older version opens this one, and could still go back. */
   async older(check) {
     if (!process.env.OLD) { console.log('SKIP older version (set OLD)'); return; }
